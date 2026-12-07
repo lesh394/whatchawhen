@@ -32,87 +32,357 @@ function pickConcreteCategory(category: Category, rng: () => number = Math.rando
   return category;
 }
 
-// Museum & movement categories give broad creator variety for distractors
-const VERIFIED_ART_GENERAL_CATEGORIES: string[] = [
-  'Category:Paintings_in_the_Metropolitan_Museum_of_Art',
-  'Category:Paintings_in_the_Art_Institute_of_Chicago',
-  'Category:Paintings_in_the_National_Gallery,_London',
-  "Category:Paintings_in_the_Musée_d'Orsay",
-  'Category:Paintings_in_the_Uffizi',
-  'Category:Paintings_in_the_Rijksmuseum',
-  'Category:Paintings_in_the_Hermitage_Museum',
-  'Category:Paintings_in_the_National_Gallery_of_Art',
-  'Category:Paintings_in_the_Museum_of_Fine_Arts,_Boston',
-  'Category:Paintings_in_the_Cleveland_Museum_of_Art',
-  'Category:Paintings_in_the_Kunsthistorisches_Museum',
-  'Category:Paintings_in_the_Philadelphia_Museum_of_Art',
-  'Category:Paintings_in_the_Victoria_and_Albert_Museum',
-  'Category:Paintings_in_the_Gemäldegalerie,_Berlin',
-  'Category:Renaissance_paintings',
-  'Category:Baroque_paintings',
-  'Category:Impressionist_paintings',
-  'Category:Surrealist_paintings',
-  'Category:Dutch_Golden_Age_paintings',
-  'Category:Romantic_paintings',
-  'Category:Realist_paintings',
-  'Category:Neoclassical_paintings',
-  'Category:Symbolist_paintings',
-  'Category:Cubist_paintings',
-  'Category:Mannerist_paintings',
-  'Category:16th-century_paintings',
-  'Category:17th-century_paintings',
-  'Category:18th-century_paintings',
-  'Category:19th-century_paintings',
-  'Category:20th-century_paintings',
+export type SourceTier = 'prestige' | 'curated' | 'broad';
+type PrefixSpan = 'none' | 'small' | 'medium' | 'large';
+
+interface CuratedWikiCategory {
+  name: string;
+  tier: SourceTier;
+  span: PrefixSpan;
+}
+
+function makeWikiCats(
+  names: readonly string[],
+  tier: SourceTier,
+  span: PrefixSpan
+): CuratedWikiCategory[] {
+  return names.map(name => ({
+    name: name.startsWith('Category:') ? name : `Category:${name}`,
+    tier,
+    span,
+  }));
+}
+
+// Verified Music categories (awards, major English-market labels, iconic studios/producers)
+const MUSIC_PRESTIGE_CATEGORIES: CuratedWikiCategory[] = [
+  ...makeWikiCats(
+    [
+      'Grammy_Hall_of_Fame_Award_recipients',
+      'United_States_National_Recording_Registry_albums',
+    ],
+    'prestige',
+    'medium'
+  ),
+  ...makeWikiCats(
+    [
+      'Grammy_Award_for_Album_of_the_Year',
+      'Juno_Award_for_International_Album_of_the_Year_albums',
+      'Brit_Award_for_British_Album_of_the_Year',
+      'Grammy_Award_for_Best_Latin_Pop_Album',
+      'Grammy_Award_for_Best_Alternative_Music_Album',
+      'Mercury_Prize–winning_albums',
+      'Grammy_Award_for_Best_Rock_Album',
+      'Grammy_Award_for_Best_Pop_Vocal_Album',
+      'Grammy_Award_for_Best_R&B_Album',
+      'Grammy_Award_for_Best_Rap_Album',
+      'Grammy_Award_for_Best_Country_Album',
+    ],
+    'prestige',
+    'small'
+  ),
 ];
 
-const VERIFIED_ART_ARTIST_CATEGORIES: string[] = [
-  'Category:Paintings_by_Vincent_van_Gogh',
-  'Category:Paintings_by_Claude_Monet',
-  'Category:Paintings_by_Rembrandt',
-  'Category:Paintings_by_Pablo_Picasso',
-  'Category:Paintings_by_Salvador_Dalí',
-  'Category:Paintings_by_Paul_Cézanne',
-  'Category:Paintings_by_Pierre-Auguste_Renoir',
-  'Category:Paintings_by_Édouard_Manet',
-  'Category:Paintings_by_Edgar_Degas',
-  'Category:Paintings_by_Francisco_Goya',
-  'Category:Paintings_by_Peter_Paul_Rubens',
-  'Category:Paintings_by_Caravaggio',
-  'Category:Paintings_by_J._M._W._Turner',
-  'Category:Paintings_by_Henri_Matisse',
-  'Category:Paintings_by_Edward_Hopper',
-  'Category:Paintings_by_Gustav_Klimt',
-  'Category:Paintings_by_Camille_Pissarro',
-  'Category:Paintings_by_Paul_Gauguin',
-  'Category:Paintings_by_John_Singer_Sargent',
+const MUSIC_LABEL_CATEGORIES: CuratedWikiCategory[] = [
+  ...makeWikiCats(
+    [
+      'Columbia_Records_albums',
+      'Atlantic_Records_albums',
+      'Warner_Records_albums',
+      'Capitol_Records_albums',
+      'RCA_Records_albums',
+      'Epic_Records_albums',
+      'MCA_Records_albums',
+      'EMI_Records_albums',
+      'Polydor_Records_albums',
+      'Virgin_Records_albums',
+      'Mercury_Records_albums',
+      'Blue_Note_Records_albums',
+      'Island_Records_albums',
+      'A&M_Records_albums',
+      'Elektra_Records_albums',
+      'Reprise_Records_albums',
+      'Verve_Records_albums',
+      'Interscope_Records_albums',
+      'Arista_Records_albums',
+    ],
+    'curated',
+    'large'
+  ),
+  ...makeWikiCats(
+    [
+      'Geffen_Records_albums',
+      'Domino_Recording_Company_albums',
+      'Sub_Pop_albums',
+      'Def_Jam_Recordings_albums',
+      'Motown_albums',
+      'Chrysalis_Records_albums',
+      'Sire_Records_albums',
+      'Republic_Records_albums',
+      'Parlophone_albums',
+      'Vertigo_Records_albums',
+      'Rough_Trade_Records_albums',
+      '4AD_albums',
+      'Matador_Records_albums',
+      'Warp_Records_albums',
+      'XL_Recordings_albums',
+    ],
+    'curated',
+    'medium'
+  ),
+  ...makeWikiCats(
+    [
+      'Harvest_Records_albums',
+      'Roc-A-Fella_Records_albums',
+      'Aftermath_Entertainment_albums',
+      'Factory_Records_albums',
+    ],
+    'curated',
+    'small'
+  ),
 ];
 
-const VERIFIED_BOOK_LANDMARK_CATEGORIES: string[] = [
-  'Category:Dystopian_novels',
-  'Category:American_science_fiction_novels',
-  'Category:British_science_fiction_novels',
-  'Category:American_fantasy_novels',
-  'Category:British_fantasy_novels',
-  'Category:Historical_novels',
-  'Category:American_historical_novels',
-  'Category:British_historical_novels',
-  'Category:Satirical_novels',
-  'Category:Post-apocalyptic_novels',
-  'Category:War_novels',
-  'Category:Philosophical_novels',
-  'Category:Thriller_novels',
-  'Category:Bildungsromans',
-  'Category:Detective_novels',
-  'Category:1886_novels',
-  'Category:1897_novels',
-  'Category:1901_novels',
-  'Category:1908_novels',
-  'Category:1911_novels',
-  'Category:1925_novels',
-  'Category:1932_novels',
+const MUSIC_STUDIO_PRODUCER_CATEGORIES: CuratedWikiCategory[] = [
+  ...makeWikiCats(
+    [
+      'Albums_recorded_at_Electric_Lady_Studios',
+      'Albums_recorded_at_Sunset_Sound_Recorders',
+      'Albums_recorded_at_Olympic_Sound_Studios',
+      'Albums_produced_by_Timbaland',
+      'Albums_produced_by_Steve_Albini',
+      'Albums_produced_by_Rick_Rubin',
+      'Albums_produced_by_Kanye_West',
+    ],
+    'curated',
+    'medium'
+  ),
+  ...makeWikiCats(
+    [
+      'Albums_produced_by_George_Martin',
+      'Albums_produced_by_Dr._Dre',
+      'Albums_produced_by_Max_Martin',
+      'Albums_produced_by_Pharrell_Williams',
+      'Albums_produced_by_Brian_Eno',
+      'Albums_produced_by_Quincy_Jones',
+      'Albums_produced_by_Butch_Vig',
+      'Albums_produced_by_Jack_Antonoff',
+      'Albums_produced_by_Nigel_Godrich',
+    ],
+    'curated',
+    'small'
+  ),
 ];
 
+// Verified Books categories (literary awards, screen-adapted novels, major genres)
+const BOOK_PRESTIGE_CATEGORIES: CuratedWikiCategory[] = makeWikiCats(
+  [
+    'Pulitzer_Prize_for_Fiction–winning_works',
+    'Booker_Prize–winning_works',
+    'Hugo_Award_for_Best_Novel–winning_works',
+    'Nebula_Award_for_Best_Novel–winning_works',
+    'National_Book_Award_for_Fiction–winning_works',
+    'Newbery_Medal–winning_works',
+  ],
+  'prestige',
+  'small'
+);
+
+const BOOK_ADAPTED_CATEGORIES: CuratedWikiCategory[] = [
+  ...makeWikiCats(
+    [
+      'American_novels_adapted_into_films',
+      'British_novels_adapted_into_films',
+      'British_novels_adapted_into_television_shows',
+    ],
+    'curated',
+    'large'
+  ),
+  ...makeWikiCats(
+    [
+      'American_novels_adapted_into_television_shows',
+      'French_novels_adapted_into_films',
+      'Science_fiction_novels_adapted_into_films',
+      'Horror_novels_adapted_into_films',
+      'Fantasy_novels_adapted_into_films',
+      'German_novels_adapted_into_films',
+      'Japanese_novels_adapted_into_films',
+    ],
+    'curated',
+    'medium'
+  ),
+  ...makeWikiCats(
+    [
+      'Italian_novels_adapted_into_films',
+      'Russian_novels_adapted_into_films',
+      'Canadian_novels_adapted_into_films',
+      'Australian_novels_adapted_into_films',
+      'Irish_novels_adapted_into_films',
+      'Spanish_novels_adapted_into_films',
+    ],
+    'curated',
+    'small'
+  ),
+];
+
+const BOOK_GENRE_CATEGORIES: CuratedWikiCategory[] = [
+  ...makeWikiCats(
+    [
+      'American_science_fiction_novels',
+      'American_fantasy_novels',
+      'British_fantasy_novels',
+      'Dystopian_novels',
+      'Historical_novels',
+    ],
+    'curated',
+    'large'
+  ),
+  ...makeWikiCats(['British_science_fiction_novels'], 'curated', 'medium'),
+  ...makeWikiCats(
+    [
+      'Modernist_novels',
+      'Detective_novels',
+      'Philosophical_novels',
+      'Bildungsromans',
+      'Satirical_novels',
+      'Thriller_novels',
+      'Post-apocalyptic_novels',
+      'War_novels',
+    ],
+    'curated',
+    'small'
+  ),
+];
+
+// Verified Art categories (premier museums, broad museums/movements, iconic master painters)
+const ART_PREMIER_MUSEUM_CATEGORIES: CuratedWikiCategory[] = [
+  ...makeWikiCats(
+    [
+      'Paintings_in_the_National_Gallery,_London',
+      'Paintings_in_the_Louvre_by_French_artists',
+      "Paintings_in_the_Musée_d'Orsay",
+      'Paintings_in_the_Uffizi',
+    ],
+    'prestige',
+    'medium'
+  ),
+  ...makeWikiCats(
+    [
+      'Paintings_in_the_Rijksmuseum',
+      'Paintings_in_the_Louvre_by_Italian_artists',
+      'Paintings_in_the_Art_Institute_of_Chicago',
+      'Paintings_in_the_Museum_of_Modern_Art_(New_York_City)',
+      'Paintings_in_the_Museo_del_Prado_by_Flemish_artists',
+      'Paintings_in_the_Louvre_by_Flemish_artists',
+      'Paintings_in_the_Museo_del_Prado_by_Italian_artists',
+      'Paintings_in_the_Louvre_by_Dutch_artists',
+      'Paintings_in_the_Mauritshuis',
+    ],
+    'prestige',
+    'small'
+  ),
+  ...makeWikiCats(
+    [
+      'Paintings_in_the_Museo_del_Prado_by_Spanish_artists',
+      'Paintings_in_the_Museo_Nacional_Centro_de_Arte_Reina_Sofía',
+    ],
+    'prestige',
+    'none'
+  ),
+];
+
+const ART_BROAD_MUSEUM_MOVEMENT_CATEGORIES: CuratedWikiCategory[] = [
+  ...makeWikiCats(['Paintings_in_the_Metropolitan_Museum_of_Art'], 'curated', 'large'),
+  ...makeWikiCats(
+    [
+      'Paintings_in_the_National_Gallery_of_Art',
+      'Paintings_in_the_Hermitage_Museum',
+    ],
+    'curated',
+    'medium'
+  ),
+  ...makeWikiCats(
+    [
+      'Paintings_in_the_Kunsthistorisches_Museum',
+      'Paintings_in_the_Gemäldegalerie,_Berlin',
+      'Paintings_in_the_Museum_of_Fine_Arts,_Boston',
+      'Neoclassical_paintings',
+      'Surrealist_paintings',
+      'Cubist_paintings',
+      'Dutch_Golden_Age_paintings',
+      'Renaissance_paintings',
+      'Baroque_paintings',
+      'Impressionist_paintings',
+      'Symbolist_paintings',
+    ],
+    'curated',
+    'small'
+  ),
+  ...makeWikiCats(['Romantic_paintings', 'Realist_paintings'], 'curated', 'none'),
+];
+
+const ART_MASTER_ARTIST_CATEGORIES: CuratedWikiCategory[] = [
+  ...makeWikiCats(['Paintings_by_J._M._W._Turner'], 'prestige', 'medium'),
+  ...makeWikiCats(
+    [
+      'Paintings_by_Vincent_van_Gogh',
+      'Paintings_by_Peter_Paul_Rubens',
+      'Paintings_by_John_Everett_Millais',
+      'Paintings_by_Rembrandt',
+      'Paintings_by_El_Greco',
+      'Paintings_by_Caravaggio',
+      'Paintings_by_Édouard_Manet',
+      'Paintings_by_Claude_Monet',
+      'Paintings_by_Pablo_Picasso',
+      'Paintings_by_Henri_Matisse',
+      'Paintings_by_Eugène_Delacroix',
+      'Paintings_by_Andy_Warhol',
+      'Paintings_by_Salvador_Dalí',
+      'Paintings_by_John_Singer_Sargent',
+      'Paintings_by_Paul_Cézanne',
+      'Paintings_by_Pierre-Auguste_Renoir',
+      'Paintings_by_Hieronymus_Bosch',
+      'Paintings_by_Pieter_Bruegel_the_Elder',
+      'Paintings_by_John_William_Waterhouse',
+      'Paintings_by_Francisco_Goya',
+      'Paintings_by_Caspar_David_Friedrich',
+      'Paintings_by_Jean-Auguste-Dominique_Ingres',
+      'Paintings_by_Gustav_Klimt',
+      'Genre_paintings_by_Johannes_Vermeer',
+      'Paintings_by_Edward_Hopper',
+      'Paintings_by_Raphael',
+      'Paintings_by_René_Magritte',
+      'Paintings_by_Leonardo_da_Vinci',
+      'Paintings_by_Jacques-Louis_David',
+      'Paintings_by_Camille_Pissarro',
+      'Paintings_by_Sandro_Botticelli',
+      'Paintings_by_Edvard_Munch',
+      "Paintings_by_Georgia_O'Keeffe",
+    ],
+    'prestige',
+    'small'
+  ),
+  ...makeWikiCats(
+    [
+      'Paintings_by_Albrecht_Dürer',
+      'Paintings_by_Paul_Gauguin',
+      'Paintings_by_Edgar_Degas',
+      'Paintings_by_Marc_Chagall',
+      'Paintings_by_Amedeo_Modigliani',
+      'Paintings_by_Titian',
+      'Paintings_by_Jan_van_Eyck',
+      'Paintings_by_Mark_Rothko',
+      'Paintings_by_Diego_Velázquez',
+      'Paintings_by_Wassily_Kandinsky',
+      'Paintings_by_Jackson_Pollock',
+      'Paintings_by_Georges_Seurat',
+      'Paintings_by_Egon_Schiele',
+      'Paintings_by_Frida_Kahlo',
+    ],
+    'prestige',
+    'none'
+  ),
+];
+
+const COARSE_SORT_PREFIXES = ['', 'C', 'F', 'I', 'L', 'O', 'R', 'T'];
 const SORT_PREFIXES = 'ABCDEFGHIJKLMNOPRSTUVW';
 const SORT_SUBPREFIXES = [
   'Ab', 'Al', 'An', 'Ar', 'As', 'At', 'Ba', 'Be', 'Bi', 'Bl', 'Bo', 'Br', 'Bu',
@@ -459,10 +729,166 @@ function extractCreator(desc: string, extract: string, category: WorkCategory): 
 function cleanWikipediaTitle(title: string): string {
   return title
     .replace(
-      /\s*\((?:[A-Za-zÀ-ÿ.'\s-]{0,30}\s)?(?:album|novel|novella|painting|single|book|play|EP|song|band|musician|artist|series|trilogy|Toorop|Dal[íi]|Monet)\)\s*$/i,
+      /\s*\((?:[A-Za-z0-9À-ÿ.'\s-]{0,30}\s)?(?:album|novel|novella|painting|single|book|play|EP|song|band|musician|artist|series|trilogy|Toorop|Dal[íi]|Monet)\)\s*$/i,
       ''
     )
     .trim();
+}
+
+const NON_LATIN_SCRIPT_REGEX =
+  /[\p{Script=Cyrillic}\p{Script=Greek}\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}\p{Script=Hangul}\p{Script=Arabic}\p{Script=Hebrew}\p{Script=Devanagari}\p{Script=Thai}\p{Script=Bengali}\p{Script=Tamil}\p{Script=Telugu}\p{Script=Georgian}\p{Script=Armenian}]/u;
+
+const NON_ENGLISH_LATIN_CHAR_REGEX =
+  /[łŁńŃśŚźŹżŻćĆčČřŘěĚůŮşŞğĞıİőŐűŰăĂđĐơƠưƯßẞþÞðÐøØåÅ]/;
+
+const FOREIGN_LEADING_ARTICLE_REGEX =
+  /^(?:le|la(?!\s+la\b|\s+crosse\b|\s+jolla\b|\s+paz\b)|les(?!\s+paul\b)|l'|un|une|des(?!\s+moines\b)|du(?!\s+bois\b)|au(?!\s+pair\b)|aux|el(?!\s+paso\b|\s+dorado\b|\s+salvador\b|\s+ni[nñ]o\b)|los(?!\s+angeles\b|\s+alamos\b)|las(?!\s+vegas\b|\s+cruces\b)|una|unos|unas|der|die(?!,|(?:\s+(?:hard|trying|young|alone|first|twice|laughing|with|for|another|before|on|in|now|tomorrow|later|here|fast|slow|today|tonight|slowly|my|by|well)\b))|das|ein|eine|einen|einem|il|lo(?!\s+and\s+behold\b)|gli|uno|het|een|os|um|uma|en(?!\s+masse\b|\s+route\b|\s+garde\b)|ett|det)\s+/i;
+
+const FOREIGN_GRAMMAR_OR_CONTENT_WORD_REGEX =
+  /\b(?:della|delle|degli|dello|nell'|sull'|dell'|all'|agli|alle|dalla|dalle|nel|senza|contro|dopo|sempre|anche|tutto|tutti|essere|zur|zum|über|nicht|noch|auch|durch|gegen|ohne|zwischen|kleine|große|welt|liebe|leben|nacht|avec|pour|dans|chez|sans|entre|sous|toujours|jamais|petit|petite|femme|homme|cœur|coeur|garçon|fille|monde|nuit|amour|sobre|hacia|desde|siempre|nunca|muerte|coraz[oó]n|peque[nñ]o|peque[nñ]a|viento|sombra|sangre|para[ií]so|mujer|hombre|noche|tiempo|mundo|sue[nñ]o|sue[nñ]os|ciudad|camino|puerta|ni[nñ]o|ni[nñ]a|a[nñ]os|d[ií]as|soledad|libertad|esperanza|palabras|historias|cuentos|chansons|lettres|histoires|m[eé]moires|fleurs|ombres|liefde|wereld|och|för|från|inte|eller|efter|över|v[aä]rld|k[aä]rlek|livet|ikke|k[æa]rlighed|verden|przez|jest|oraz|tego|kt[oó]ry|mi[lł]o[sś][cć]|świat|život|svět|svijet|ljubav|bi[zž]uterije|a[sş]k|hayat|gece|d[uü]nya)\b/i;
+
+const FOREIGN_LOWERCASE_CONNECTOR_REGEX =
+  /\b(?:et|des|aux)\b|\bde\s+(?:la|l'|los|las|un|una|mi|tu|su|sus|nuestro|mes|tes|ses)\b|\s+y\s+(?:el|la|los|las|un|una|mi|su)\b/;
+
+const FOREIGN_PHRASE_REGEX =
+  /\b(?:la vie|une vie|ma vie|sa vie|la vida|del mundo|del amor|del sol|del tiempo|del mar|do amor|da vida)\b/i;
+
+const NON_ENGLISH_BOOK_LOAN_WHITELIST =
+  /^(?:les mis[eé]rables|le morte d'arthur|el dorado)$/i;
+
+const NON_ENGLISH_ALBUM_LANGUAGE_REGEX =
+  /\b(?:spanish|french|german|italian|portuguese|japanese|korean|mandarin|cantonese|chinese|russian|polish|swedish|norwegian|danish|finnish|dutch|turkish|arabic|hindi|tamil|telugu|punjabi|bengali|thai|vietnamese|indonesian|malay|tagalog|filipino|greek|czech|slovak|hungarian|romanian|bulgarian|serbian|croatian|ukrainian|hebrew|persian|icelandic|catalan|basque|galician|welsh|latin|swahili|yoruba)[- ]language\b|\b(?:sung|recorded|performed)\s+in\s+(?:spanish|french|german|italian|portuguese|japanese|korean|mandarin|cantonese|russian|polish|swedish|norwegian|danish|finnish|dutch|turkish|arabic|hindi|tamil|telugu|thai|vietnamese|indonesian|greek|czech|hungarian|romanian|serbian|croatian|ukrainian|hebrew|icelandic)\b|\b(?:k-pop|j-pop|c-pop|cantopop|mandopop|reggaeton|latin trap|latin pop|bollywood|tollywood|kollywood|schlager|chanson|mpb|sertanejo|forr[oó]|enka|visual kei|ra[iï]|qawwali|fado|flamenco)\b/i;
+
+export function hasNonEnglishTitleMarkers(
+  cleanTitle: string,
+  extract: string,
+  category: WorkCategory
+): boolean {
+  const normalizedTitle = (cleanTitle || '').replace(/[’‘`]/g, "'").trim();
+  if (!normalizedTitle) return true;
+
+  if (category === 'books' && NON_ENGLISH_BOOK_LOAN_WHITELIST.test(normalizedTitle)) {
+    return false;
+  }
+
+  if (NON_LATIN_SCRIPT_REGEX.test(normalizedTitle)) return true;
+  if (NON_ENGLISH_LATIN_CHAR_REGEX.test(normalizedTitle)) return true;
+
+  if (
+    FOREIGN_LEADING_ARTICLE_REGEX.test(normalizedTitle) ||
+    /^l'[a-zà-ÿ]/i.test(normalizedTitle) ||
+    /^de\s+(?:la|l'|los|las|un|una|cara)\b/i.test(normalizedTitle)
+  ) {
+    return true;
+  }
+
+  if (
+    FOREIGN_GRAMMAR_OR_CONTENT_WORD_REGEX.test(normalizedTitle) ||
+    FOREIGN_LOWERCASE_CONNECTOR_REGEX.test(normalizedTitle) ||
+    FOREIGN_PHRASE_REGEX.test(normalizedTitle)
+  ) {
+    return true;
+  }
+
+  const headExtract = (extract || '').slice(0, 260);
+  if (
+    /\([^)]{0,140}\b(?:in\s+english|english)\s*:/i.test(headExtract) ||
+    /,\s*(?:known in english as|translated into english as|published in english as|released in english as)\b/i.test(
+      headExtract
+    )
+  ) {
+    return true;
+  }
+
+  // Catch untranslated romanized titles (e.g., "Hana no Furu Gogo (Japanese: ..., Hepburn: Hana no furu gogo)")
+  const romanMatch = headExtract.match(
+    /\([^)]{0,160}\b(?:hepburn|romanized|revised romanization|pinyin)\s*:\s*([^,);]+)/i
+  );
+  if (romanMatch) {
+    const normalizeCmp = (s: string) =>
+      s
+        .toLowerCase()
+        .normalize('NFD')
+        .replace(/[\u0300-\u036f]/g, '')
+        .replace(/[^a-z0-9]+/g, ' ')
+        .trim();
+    if (normalizeCmp(romanMatch[1]) === normalizeCmp(normalizedTitle)) {
+      return true;
+    }
+  }
+
+  return false;
+}
+
+export function isNonEnglishAlbum(
+  cleanTitle: string,
+  desc: string,
+  extract: string
+): boolean {
+  if (hasNonEnglishTitleMarkers(cleanTitle, extract, 'music')) {
+    return true;
+  }
+  const intro = `${desc || ''} ${(extract || '').slice(0, 320)}`;
+  return NON_ENGLISH_ALBUM_LANGUAGE_REGEX.test(intro);
+}
+
+export function extractPageviews7(page: any): number {
+  const pv = page?.pageviews;
+  if (!pv || typeof pv !== 'object') return 0;
+  let total = 0;
+  for (const val of Object.values(pv)) {
+    if (typeof val === 'number' && Number.isFinite(val) && val > 0) {
+      total += val;
+    }
+  }
+  return total;
+}
+
+export function meetsNotabilityThreshold(
+  pageLength: number,
+  pv7: number,
+  category: WorkCategory,
+  tier: SourceTier,
+  isNonEnglish: boolean,
+  deterministicOnly: boolean
+): boolean {
+  const effectivePv7 = deterministicOnly ? 0 : pv7;
+
+  if (category === 'books') {
+    if (isNonEnglish) return false;
+    if (tier === 'prestige') {
+      return pageLength >= 5500 || (effectivePv7 >= 250 && pageLength >= 3500);
+    }
+    if (tier === 'curated') {
+      return pageLength >= 8500 || (effectivePv7 >= 400 && pageLength >= 5000);
+    }
+    return pageLength >= 13000 || (effectivePv7 >= 600 && pageLength >= 7500);
+  }
+
+  if (category === 'music') {
+    if (isNonEnglish) {
+      if (tier === 'prestige') {
+        return pageLength >= 20000 || (effectivePv7 >= 1000 && pageLength >= 14000);
+      }
+      return pageLength >= 34000 || (effectivePv7 >= 2000 && pageLength >= 22000);
+    }
+    if (tier === 'prestige') {
+      return pageLength >= 8500 || (effectivePv7 >= 250 && pageLength >= 5000);
+    }
+    if (tier === 'curated') {
+      return pageLength >= 15500 || (effectivePv7 >= 450 && pageLength >= 10000);
+    }
+    return pageLength >= 22000 || (effectivePv7 >= 900 && pageLength >= 14000);
+  }
+
+  // art
+  if (isNonEnglish) {
+    return pageLength >= 16000 || (effectivePv7 >= 600 && pageLength >= 10000);
+  }
+  if (tier === 'prestige') {
+    return pageLength >= 5500 || (effectivePv7 >= 250 && pageLength >= 3800);
+  }
+  return pageLength >= 8000 || (effectivePv7 >= 350 && pageLength >= 5500);
 }
 
 function isBadThumbnailUrl(url: string): boolean {
@@ -499,9 +925,15 @@ function isRelevantWorkPage(
 
   if (
     category === 'art' &&
-    /^(?:ancient|baroque|renaissance|impressionist|post-impressionist|dutch golden age|rococo|gothic|modern|contemporary|abstract|western|chinese|japanese|indian|persian|byzantine|flemish|romanesque|neoclassical)\s+painting$/i.test(
+    (/^(?:ancient|baroque|renaissance|impressionist|post-impressionist|dutch golden age|rococo|gothic|modern|contemporary|abstract|western|chinese|japanese|indian|persian|byzantine|flemish|romanesque|neoclassical)\s+painting$/i.test(
       title.trim()
-    )
+    ) ||
+      /^(?:paintings\s+(?:of|by|in)|works\s+(?:of|by)|drawings\s+(?:of|by))\b/i.test(
+        title.trim()
+      ) ||
+      /\b(?:rose|blue)\s+period\b/i.test(title.trim()) ||
+      /\([^)]*\bseries\b[^)]*\)/i.test(title.trim()) ||
+      /\b(?:painting series|series by)\b/i.test(descLower))
   ) {
     return false;
   }
@@ -588,9 +1020,23 @@ function extractYearFromWikiPage(
 
 interface WikiCategorySource {
   categoryName: string;
+  tier: SourceTier;
+  span: PrefixSpan;
   expectedYear?: number;
-  allowPrefix: boolean;
-  allowSubPrefix?: boolean;
+}
+
+function pickFromCuratedList(
+  list: readonly CuratedWikiCategory[],
+  rng: () => number,
+  expectedYear?: number
+): WikiCategorySource {
+  const chosen = list[Math.floor(rng() * list.length)];
+  return {
+    categoryName: chosen.name,
+    tier: chosen.tier,
+    span: chosen.span,
+    expectedYear,
+  };
 }
 
 function pickCategorySource(
@@ -598,54 +1044,63 @@ function pickCategorySource(
   rng: () => number,
   preferDiverseArt: boolean = false
 ): WikiCategorySource {
+  const roll = rng();
+
   if (concreteCategory === 'music') {
-    if (rng() < 0.72) {
-      const year = Math.floor(rng() * (2024 - 1958 + 1)) + 1958;
-      return {
-        categoryName: `Category:${year}_albums`,
-        expectedYear: year,
-        allowPrefix: year >= 1965,
-        allowSubPrefix: year >= 1972,
-      };
+    if (roll < 0.2) {
+      return pickFromCuratedList(MUSIC_PRESTIGE_CATEGORIES, rng);
     }
-    const debutYear = Math.floor(rng() * (2023 - 1970 + 1)) + 1970;
+    if (roll < 0.68) {
+      return pickFromCuratedList(MUSIC_LABEL_CATEGORIES, rng);
+    }
+    if (roll < 0.85) {
+      return pickFromCuratedList(MUSIC_STUDIO_PRODUCER_CATEGORIES, rng);
+    }
+    const year = Math.floor(rng() * (2024 - 1960 + 1)) + 1960;
     return {
-      categoryName: `Category:${debutYear}_debut_albums`,
-      expectedYear: debutYear,
-      allowPrefix: true,
-      allowSubPrefix: debutYear >= 1978,
+      categoryName: `Category:${year}_albums`,
+      tier: 'broad',
+      span: year >= 1972 ? 'large' : 'medium',
+      expectedYear: year,
     };
   }
+
   if (concreteCategory === 'books') {
-    if (rng() < 0.7) {
-      const year = Math.floor(rng() * (2023 - 1915 + 1)) + 1915;
-      return {
-        categoryName: `Category:${year}_novels`,
-        expectedYear: year,
-        allowPrefix: year >= 1960,
-        allowSubPrefix: year >= 1975,
-      };
+    if (roll < 0.22) {
+      return pickFromCuratedList(BOOK_PRESTIGE_CATEGORIES, rng);
     }
-    const landmark =
-      VERIFIED_BOOK_LANDMARK_CATEGORIES[
-        Math.floor(rng() * VERIFIED_BOOK_LANDMARK_CATEGORIES.length)
-      ];
-    const yearFromCat = landmark.match(/(\d{4})_novels/);
+    if (roll < 0.65) {
+      return pickFromCuratedList(BOOK_ADAPTED_CATEGORIES, rng);
+    }
+    if (roll < 0.85) {
+      return pickFromCuratedList(BOOK_GENRE_CATEGORIES, rng);
+    }
+    const year = Math.floor(rng() * (2024 - 1900 + 1)) + 1900;
     return {
-      categoryName: landmark,
-      expectedYear: yearFromCat ? parseInt(yearFromCat[1], 10) : undefined,
-      allowPrefix: !yearFromCat,
-      allowSubPrefix: !yearFromCat,
+      categoryName: `Category:${year}_English-language_novels`,
+      tier: 'broad',
+      span: year >= 1985 ? 'medium' : 'small',
+      expectedYear: year,
     };
   }
-  const useGeneral = preferDiverseArt || rng() < 0.72;
-  const pool = useGeneral ? VERIFIED_ART_GENERAL_CATEGORIES : VERIFIED_ART_ARTIST_CATEGORIES;
-  const artCat = pool[Math.floor(rng() * pool.length)];
-  return {
-    categoryName: artCat,
-    allowPrefix: true,
-    allowSubPrefix: useGeneral,
-  };
+
+  if (preferDiverseArt) {
+    if (roll < 0.55) {
+      return pickFromCuratedList(ART_PREMIER_MUSEUM_CATEGORIES, rng);
+    }
+    if (roll < 0.8) {
+      return pickFromCuratedList(ART_BROAD_MUSEUM_MOVEMENT_CATEGORIES, rng);
+    }
+    return pickFromCuratedList(ART_MASTER_ARTIST_CATEGORIES, rng);
+  }
+
+  if (roll < 0.42) {
+    return pickFromCuratedList(ART_PREMIER_MUSEUM_CATEGORIES, rng);
+  }
+  if (roll < 0.8) {
+    return pickFromCuratedList(ART_MASTER_ARTIST_CATEGORIES, rng);
+  }
+  return pickFromCuratedList(ART_BROAD_MUSEUM_MOVEMENT_CATEGORIES, rng);
 }
 
 function pickSortPrefixParam(
@@ -656,25 +1111,43 @@ function pickSortPrefixParam(
 ): string {
   const letterIdx = Math.floor(rng() * SORT_PREFIXES.length);
   const subIdx = Math.floor(rng() * SORT_SUBPREFIXES.length);
+  const coarseIdx = Math.floor(rng() * COARSE_SORT_PREFIXES.length);
   const modeRoll = rng();
+  const dirRoll = rng();
 
-  if (!source.allowPrefix || forceNoPrefix) {
-    return '';
+  if (forceNoPrefix || source.span === 'none') {
+    return dirRoll < 0.4 ? '&gcmdir=descending' : '';
   }
 
-  if (prefixMode === 'sub' || (prefixMode === 'auto' && source.allowSubPrefix && modeRoll < 0.42)) {
+  if (source.span === 'small') {
+    if (prefixMode === 'letter' || modeRoll < 0.85) {
+      const coarse = COARSE_SORT_PREFIXES[coarseIdx];
+      if (!coarse) {
+        return dirRoll < 0.35 ? '&gcmdir=descending' : '';
+      }
+      return `&gcmstartsortkeyprefix=${coarse}`;
+    }
+    return dirRoll < 0.4 ? '&gcmdir=descending' : '';
+  }
+
+  if (
+    source.span === 'large' &&
+    (prefixMode === 'sub' || (prefixMode === 'auto' && modeRoll < 0.42))
+  ) {
     return `&gcmstartsortkeyprefix=${SORT_SUBPREFIXES[subIdx]}`;
   }
   if (prefixMode === 'letter' || modeRoll < 0.94) {
     return `&gcmstartsortkeyprefix=${SORT_PREFIXES[letterIdx]}`;
   }
-  return '';
+  return dirRoll < 0.4 ? '&gcmdir=descending' : '';
 }
 
 function parseWikiBatchPageToItem(
   page: any,
   concreteCategory: WorkCategory,
-  expectedYear?: number
+  expectedYear?: number,
+  sourceTier: SourceTier = 'curated',
+  deterministicOnly: boolean = false
 ): CulturalItem | null {
   if (!page || !page.title || !page.thumbnail?.source || !page.extract) return null;
   if (isBadThumbnailUrl(page.thumbnail.source)) return null;
@@ -686,11 +1159,38 @@ function parseWikiBatchPageToItem(
 
   if (!isRelevantWorkPage(rawTitle, desc, extract, concreteCategory)) return null;
 
+  const cleanTitle = cleanWikipediaTitle(rawTitle);
+  const pageLength = typeof page.length === 'number' && Number.isFinite(page.length) ? page.length : 0;
+  const pv7 = deterministicOnly ? 0 : extractPageviews7(page);
+
+  let isNonEnglish = false;
+  if (concreteCategory === 'books') {
+    if (hasNonEnglishTitleMarkers(cleanTitle, extract, 'books')) return null;
+  } else if (concreteCategory === 'music') {
+    isNonEnglish = isNonEnglishAlbum(cleanTitle, desc, extract);
+  } else {
+    if (NON_LATIN_SCRIPT_REGEX.test(cleanTitle)) return null;
+    isNonEnglish = hasNonEnglishTitleMarkers(cleanTitle, extract, 'art');
+  }
+
+  if (
+    !meetsNotabilityThreshold(
+      pageLength,
+      pv7,
+      concreteCategory,
+      sourceTier,
+      isNonEnglish,
+      deterministicOnly
+    )
+  ) {
+    return null;
+  }
+
   const finalYear = extractYearFromWikiPage(rawTitle, desc, extract, expectedYear);
   if (finalYear === null) return null;
 
   const slug = rawTitle.replace(/\s+/g, '_');
-  const title = cleanWikipediaTitle(rawTitle);
+  const title = cleanTitle;
   const creator = extractCreator(desc, extract, concreteCategory);
 
   return {
@@ -734,22 +1234,28 @@ function parseWikiBatchPageToItem(
 
 /**
  * Fetches up to 20 complete Wikipedia works in a single batched API request.
+ * Note: gcmlimit stays capped at 20 to match Wikipedia's exlimit/pilimit maximum of 20.
  */
-async function fetchLiveBatch(
+export async function fetchLiveBatch(
   concreteCategory: WorkCategory,
   rng: () => number = Math.random,
   forceNoPrefix: boolean = false,
   preferDiverseArt: boolean = false,
   prefixMode: 'auto' | 'letter' | 'sub' = 'auto',
-  addToDistractorBank: boolean = true
+  addToDistractorBank: boolean = true,
+  deterministicOnly: boolean = false
 ): Promise<CulturalItem[]> {
   const source = pickCategorySource(concreteCategory, rng, preferDiverseArt);
   const prefixParam = pickSortPrefixParam(source, rng, forceNoPrefix, prefixMode);
+  const propList = deterministicOnly
+    ? 'pageimages|extracts|description|info'
+    : 'pageimages|extracts|description|info|pageviews';
+  const pvParam = deterministicOnly ? '' : '&pvipdays=7';
   const url =
     `https://en.wikipedia.org/w/api.php?action=query&generator=categorymembers` +
     `&gcmtitle=${encodeURIComponent(source.categoryName)}` +
     `&gcmtype=page&gcmlimit=20&gcmsort=sortkey${prefixParam}` +
-    `&prop=pageimages|extracts|description|info` +
+    `&prop=${propList}${pvParam}` +
     `&piprop=thumbnail|original&pithumbsize=400&pilicense=any&pilimit=20` +
     `&exintro=1&explaintext=1&exsentences=3&exlimit=20` +
     `&inprop=canonicalurl&format=json&origin=*`;
@@ -760,7 +1266,13 @@ async function fetchLiveBatch(
 
   const parsed: CulturalItem[] = [];
   for (const p of pages) {
-    const item = parseWikiBatchPageToItem(p, concreteCategory, source.expectedYear);
+    const item = parseWikiBatchPageToItem(
+      p,
+      concreteCategory,
+      source.expectedYear,
+      source.tier,
+      deterministicOnly
+    );
     if (item) {
       parsed.push(item);
       if (addToDistractorBank) {
@@ -894,10 +1406,10 @@ export async function refillLiveQueue(
       liveQueue[category].map(it => it.creator.trim().toLowerCase())
     );
 
-    for (let attempt = 0; attempt < 10 && (needsQueue() || needsCreators()); attempt++) {
+    for (let attempt = 0; attempt < 14 && (needsQueue() || needsCreators()); attempt++) {
       const preferDiverseArt = needsCreators();
-      const forceNoPrefix = attempt >= 8;
-      const prefixMode = attempt >= 6 ? 'letter' : 'auto';
+      const forceNoPrefix = attempt >= 11;
+      const prefixMode = attempt >= 8 ? 'letter' : 'auto';
       const batch = await fetchLiveBatch(category, Math.random, forceNoPrefix, preferDiverseArt, prefixMode);
       const fresh = shuffleInPlace(
         batch.filter(it => {
@@ -962,8 +1474,8 @@ export async function fetchLiveRandomItem(
   hydrateSeenStorage();
   const concreteCategory = pickConcreteCategory(category);
   for (let attempt = 0; attempt < 16; attempt++) {
-    const forceNoPrefix = attempt >= 11;
-    const prefixMode = attempt >= 7 ? 'letter' : 'auto';
+    const forceNoPrefix = attempt >= 12;
+    const prefixMode = attempt >= 8 ? 'letter' : 'auto';
     const batch = await fetchLiveBatch(concreteCategory, Math.random, forceNoPrefix, attempt >= 1, prefixMode);
     const eligible = batch.filter(it => !isWorkSeen(it, seenSlugs));
     if (eligible.length > 0) {
@@ -1022,7 +1534,7 @@ async function ensureUnusedLiveDistractors(
   excludeTargetKey?: string,
   excludeTargetCreator?: string
 ): Promise<void> {
-  for (let attempt = 0; attempt < 7; attempt++) {
+  for (let attempt = 0; attempt < 10; attempt++) {
     const stats = countUnusedLiveDistractors(
       cat,
       seenSlugs,
@@ -1034,9 +1546,9 @@ async function ensureUnusedLiveDistractors(
     await fetchLiveBatch(
       cat,
       Math.random,
-      attempt >= 5,
+      attempt >= 7,
       true,
-      attempt >= 3 ? 'letter' : 'auto',
+      attempt >= 4 ? 'letter' : 'auto',
       true
     );
   }
@@ -1286,7 +1798,7 @@ export async function buildMultiplayerLiveRoomPool(
   const targetPerCat =
     category === 'everything' ? (gameMode === 'forever' ? 8 : 9) : totalNeeded;
   const minCreatorsPerCat = category === 'everything' ? 5 : 8;
-  const maxPasses = category === 'everything' ? 10 : 12;
+  const maxPasses = category === 'everything' ? 12 : 16;
   const maxFromSingleBatch = 6;
 
   for (let pass = 0; pass < maxPasses; pass++) {
@@ -1721,7 +2233,7 @@ async function getMpDistractorBatch(
   const srcRng = createSeededRng(`${cacheKey}:src`);
   const forceNoPrefix = batchIdx >= 10 && batchIdx % 3 === 2;
   const prefixMode = batchIdx % 4 === 3 ? 'letter' : 'auto';
-  const raw = await fetchLiveBatch(workCat, srcRng, forceNoPrefix, true, prefixMode, false);
+  const raw = await fetchLiveBatch(workCat, srcRng, forceNoPrefix, true, prefixMode, false, true);
 
   const dedupedBySlug = new Map<string, CulturalItem>();
   for (const it of raw) {
@@ -2108,12 +2620,12 @@ async function resolveChallengeRoundSingle(
     const challengeSeed = challenge.id;
 
     // Deterministic live Wikipedia fetch for Round 11+ in Forever Survival (or un-manifested legacy links)
-    for (let probe = 0; probe < 20; probe++) {
+    for (let probe = 0; probe < 28; probe++) {
       const probeRng = createSeededRng(`${challengeSeed}:live:${category}:${roundIndex}:p${probe}`);
       const concreteCategory = pickConcreteCategory(category, probeRng);
       const source = pickCategorySource(concreteCategory, probeRng, probe < 12);
-      const forceNoPrefix = probe >= 14;
-      const prefixMode = probe >= 10 ? 'letter' : 'auto';
+      const forceNoPrefix = probe >= 20;
+      const prefixMode = probe >= 14 ? 'letter' : 'auto';
       const prefixParam = pickSortPrefixParam(source, probeRng, forceNoPrefix, prefixMode);
 
       const url =
@@ -2131,7 +2643,9 @@ async function resolveChallengeRoundSingle(
 
       // Canonical alphabetical sort BEFORE seeded shuffle guarantees every client picks the exact same item
       const parsedCandidates = pages
-        .map(p => parseWikiBatchPageToItem(p, concreteCategory, source.expectedYear))
+        .map(p =>
+          parseWikiBatchPageToItem(p, concreteCategory, source.expectedYear, source.tier, true)
+        )
         .filter((it): it is CulturalItem => Boolean(it && !isExcludedItem(it)))
         .sort((a, b) => a.wikiSlug.localeCompare(b.wikiSlug));
 
