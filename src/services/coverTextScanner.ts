@@ -1,5 +1,11 @@
 import { CulturalItem } from '../types';
-import { CoverTextMaskResult, detectCoverTextMaskCore } from './coverTextDetectorCore';
+import {
+  type CoverTargetText,
+  type CoverTextMaskResult,
+  detectCoverTextMaskCore,
+} from './coverTextDetectorCore';
+
+export type { CoverTargetText, CoverTextMaskResult };
 
 interface WorkerResponseMessage {
   type: 'warmup-done' | 'scan-done' | 'error';
@@ -12,8 +18,13 @@ interface WorkerResponseMessage {
 const MAX_CACHE_ENTRIES = 120;
 const SCAN_INPUT_MAX_SIDE = 448;
 const IMAGE_LOAD_TIMEOUT_MS = 7000;
-const COLD_WORKER_TIMEOUT_MS = 20000;
-const WARM_WORKER_TIMEOUT_MS = 8000;
+const COLD_WORKER_TIMEOUT_MS = 30000;
+const WARM_WORKER_TIMEOUT_MS = 12000;
+
+function buildMaskCacheKey(imageUrl: string, target?: CoverTargetText): string {
+  if (!target || (!target.title && !target.creator)) return imageUrl;
+  return `${imageUrl}::${target.title.trim().toLowerCase()}::${target.creator.trim().toLowerCase()}`;
+}
 
 const maskCache = new Map<string, CoverTextMaskResult>();
 const inflightScans = new Map<string, Promise<CoverTextMaskResult>>();
@@ -42,24 +53,24 @@ function getAppBaseUrl(): string {
   return '/';
 }
 
-function getCachedMaskEntry(imageUrl: string): CoverTextMaskResult | undefined {
-  const existing = maskCache.get(imageUrl);
+function getCachedMaskEntry(cacheKey: string): CoverTextMaskResult | undefined {
+  const existing = maskCache.get(cacheKey);
   if (!existing) return undefined;
-  maskCache.delete(imageUrl);
-  maskCache.set(imageUrl, existing);
+  maskCache.delete(cacheKey);
+  maskCache.set(cacheKey, existing);
   return existing;
 }
 
-function setCachedMaskEntry(imageUrl: string, result: CoverTextMaskResult): void {
-  if (maskCache.has(imageUrl)) {
-    maskCache.delete(imageUrl);
+function setCachedMaskEntry(cacheKey: string, result: CoverTextMaskResult): void {
+  if (maskCache.has(cacheKey)) {
+    maskCache.delete(cacheKey);
   }
   while (maskCache.size >= MAX_CACHE_ENTRIES) {
     const oldestKey = maskCache.keys().next().value;
     if (oldestKey === undefined) break;
     maskCache.delete(oldestKey);
   }
-  maskCache.set(imageUrl, result);
+  maskCache.set(cacheKey, result);
 }
 
 function ensureWorker(): Worker | null {
@@ -140,9 +151,12 @@ if (typeof window !== 'undefined' && typeof Worker !== 'undefined') {
   setTimeout(() => prewarmCoverTextScanner(), 40);
 }
 
-export function getCachedCoverTextMask(imageUrl: string): CoverTextMaskResult | undefined {
+export function getCachedCoverTextMask(
+  imageUrl: string,
+  target?: CoverTargetText
+): CoverTextMaskResult | undefined {
   if (!imageUrl) return undefined;
-  return getCachedMaskEntry(imageUrl);
+  return getCachedMaskEntry(buildMaskCacheKey(imageUrl, target));
 }
 
 function makeFallbackResult(): CoverTextMaskResult {
@@ -160,7 +174,8 @@ function runWorkerScan(
   rgba: Uint8ClampedArray,
   width: number,
   height: number,
-  priority: 'high' | 'low'
+  priority: 'high' | 'low',
+  target?: CoverTargetText
 ): Promise<CoverTextMaskResult> {
   const worker = ensureWorker();
   if (!worker) {
@@ -209,6 +224,7 @@ function runWorkerScan(
           width,
           height,
           rgbaBuffer: transferCopy.buffer,
+          ...(target ? { target } : {}),
         },
         [transferCopy.buffer]
       );
@@ -255,14 +271,16 @@ function extractScaledImageData(
 export async function scanCoverFromImageElement(
   img: HTMLImageElement,
   imageUrl: string,
-  priority: 'high' | 'low' = 'high'
+  priority: 'high' | 'low' = 'high',
+  target?: CoverTargetText
 ): Promise<CoverTextMaskResult> {
   if (!imageUrl) return makeFallbackResult();
 
-  const cached = getCachedMaskEntry(imageUrl);
+  const cacheKey = buildMaskCacheKey(imageUrl, target);
+  const cached = getCachedMaskEntry(cacheKey);
   if (cached) return cached;
 
-  const existing = inflightScans.get(imageUrl);
+  const existing = inflightScans.get(cacheKey);
   if (existing) return existing;
 
   const pixels = extractScaledImageData(img);
@@ -270,33 +288,35 @@ export async function scanCoverFromImageElement(
     return makeFallbackResult();
   }
 
-  const job = runWorkerScan(pixels.data, pixels.width, pixels.height, priority)
+  const job = runWorkerScan(pixels.data, pixels.width, pixels.height, priority, target)
     .then((res) => {
       if (res.usedNeuralDetector) {
-        setCachedMaskEntry(imageUrl, res);
+        setCachedMaskEntry(cacheKey, res);
       }
       return res;
     })
     .finally(() => {
-      inflightScans.delete(imageUrl);
+      inflightScans.delete(cacheKey);
     });
 
-  inflightScans.set(imageUrl, job);
+  inflightScans.set(cacheKey, job);
   return job;
 }
 
 export async function scanCoverTextByUrl(
   imageUrl: string,
-  priority: 'high' | 'low' = 'low'
+  priority: 'high' | 'low' = 'low',
+  target?: CoverTargetText
 ): Promise<CoverTextMaskResult> {
   if (!imageUrl || typeof document === 'undefined') {
     return makeFallbackResult();
   }
 
-  const cached = getCachedMaskEntry(imageUrl);
+  const cacheKey = buildMaskCacheKey(imageUrl, target);
+  const cached = getCachedMaskEntry(cacheKey);
   if (cached) return cached;
 
-  const existing = inflightScans.get(imageUrl);
+  const existing = inflightScans.get(cacheKey);
   if (existing) return existing;
 
   const job = new Promise<CoverTextMaskResult>((resolve) => {
@@ -306,7 +326,7 @@ export async function scanCoverTextByUrl(
       settled = true;
       clearTimeout(timer);
       if (allowCache && val.usedNeuralDetector) {
-        setCachedMaskEntry(imageUrl, val);
+        setCachedMaskEntry(cacheKey, val);
       }
       resolve(val);
     };
@@ -322,7 +342,7 @@ export async function scanCoverTextByUrl(
         finish(makeFallbackResult(), false);
         return;
       }
-      void runWorkerScan(pixels.data, pixels.width, pixels.height, priority).then(
+      void runWorkerScan(pixels.data, pixels.width, pixels.height, priority, target).then(
         (res) => finish(res, true),
         () => finish(makeFallbackResult(), false)
       );
@@ -330,10 +350,10 @@ export async function scanCoverTextByUrl(
     img.onerror = () => finish(makeFallbackResult(), false);
     img.src = imageUrl;
   }).finally(() => {
-    inflightScans.delete(imageUrl);
+    inflightScans.delete(cacheKey);
   });
 
-  inflightScans.set(imageUrl, job);
+  inflightScans.set(cacheKey, job);
   return job;
 }
 
@@ -342,7 +362,13 @@ export async function scanCoverForItem(
   priority: 'high' | 'low' = 'high'
 ): Promise<void> {
   if (!item || item.category === 'art' || !item.image) return;
-  await scanCoverTextByUrl(item.image, priority);
+  const target: CoverTargetText = {
+    title: item.title,
+    creator: item.creator,
+    ...(item.altTitles ? { altTitles: item.altTitles } : {}),
+    ...(item.altCreators ? { altCreators: item.altCreators } : {}),
+  };
+  await scanCoverTextByUrl(item.image, priority, target);
 }
 
 function createDiffusionGrid(

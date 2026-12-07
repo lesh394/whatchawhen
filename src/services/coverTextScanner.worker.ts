@@ -1,8 +1,12 @@
 import * as ort from 'onnxruntime-web/wasm';
 import {
+  type CoverTargetText,
   type CoverTextMaskResult,
   type DbNetRunner,
+  type RecNetRunner,
+  decodePaddleRecCtc,
   detectCoverTextMaskCore,
+  parsePaddleDictText,
 } from './coverTextDetectorCore';
 
 interface WarmupRequest {
@@ -19,6 +23,7 @@ interface ScanRequest {
   width: number;
   height: number;
   rgbaBuffer: ArrayBuffer;
+  target?: CoverTargetText;
 }
 
 type WorkerRequest = WarmupRequest | ScanRequest;
@@ -28,17 +33,27 @@ interface DedicatedWorkerScope {
   postMessage(message: unknown, transfer?: Transferable[]): void;
 }
 
+interface LoadedOcrBundle {
+  detSession: ort.InferenceSession | null;
+  recSession: ort.InferenceSession | null;
+  ctcDict: string[] | null;
+}
+
 const workerSelf = globalThis as unknown as DedicatedWorkerScope;
 
 const CDN_MJS_URL =
   'https://cdn.jsdelivr.net/npm/onnxruntime-web@1.22.0/dist/ort-wasm-simd-threaded.mjs';
 const CDN_WASM_URL =
   'https://cdn.jsdelivr.net/npm/onnxruntime-web@1.22.0/dist/ort-wasm-simd-threaded.wasm';
-const CDN_MODEL_URL =
+const CDN_DET_MODEL_URL =
   'https://cdn.jsdelivr.net/npm/@gutenye/ocr-models@1.4.2/assets/ch_PP-OCRv4_det_infer.onnx';
+const CDN_REC_MODEL_URL =
+  'https://cdn.jsdelivr.net/npm/@gutenye/ocr-models@1.4.2/assets/ch_PP-OCRv4_rec_infer.onnx';
+const CDN_KEYS_URL =
+  'https://cdn.jsdelivr.net/npm/@gutenye/ocr-models@1.4.2/assets/ppocr_keys_v1.txt';
 
-let sessionPromise: Promise<ort.InferenceSession | null> | null = null;
-let cachedSession: ort.InferenceSession | null = null;
+let bundlePromise: Promise<LoadedOcrBundle> | null = null;
+let cachedBundle: LoadedOcrBundle | null = null;
 
 async function resolveValidMjsUrl(
   primaryUrl: string,
@@ -82,20 +97,43 @@ async function fetchBinaryWithFallback(
   throw new Error(`Unable to fetch OCR asset from ${primaryUrl} or CDN fallback.`);
 }
 
-async function ensureOrtSession(baseUrl: string): Promise<ort.InferenceSession | null> {
-  if (cachedSession) return cachedSession;
-  if (!sessionPromise) {
-    sessionPromise = (async () => {
+async function fetchTextWithFallback(
+  primaryUrl: string,
+  cdnFallbackUrl: string
+): Promise<string> {
+  for (const url of [primaryUrl, cdnFallbackUrl]) {
+    try {
+      const response = await fetch(url, { credentials: 'same-origin' });
+      if (!response.ok) continue;
+      const contentType = response.headers.get('content-type') || '';
+      if (contentType.toLowerCase().includes('text/html')) continue;
+      const text = await response.text();
+      if (text.length > 10_000) {
+        return text;
+      }
+    } catch {
+      // Try next text URL
+    }
+  }
+  throw new Error(`Unable to fetch OCR dictionary from ${primaryUrl} or CDN fallback.`);
+}
+
+async function ensureOrtSessions(baseUrl: string): Promise<LoadedOcrBundle> {
+  if (cachedBundle?.detSession) return cachedBundle;
+  if (!bundlePromise) {
+    bundlePromise = (async () => {
       try {
         const normalizedBase = baseUrl.endsWith('/') ? baseUrl : `${baseUrl}/`;
         const primaryMjsUrl = `${normalizedBase}ocr/ort-wasm-simd-threaded.mjs`;
         const primaryWasmUrl = `${normalizedBase}ocr/ort-wasm-simd-threaded.wasm`;
-        const primaryModelUrl = `${normalizedBase}ocr/ch_PP-OCRv4_det_infer.onnx`;
+        const primaryDetUrl = `${normalizedBase}ocr/ch_PP-OCRv4_det_infer.onnx`;
+        const primaryRecUrl = `${normalizedBase}ocr/ch_PP-OCRv4_rec_infer.onnx`;
+        const primaryKeysUrl = `${normalizedBase}ocr/ppocr_keys_v1.txt`;
 
-        const [mjsUrl, wasmBuffer, modelBuffer] = await Promise.all([
+        const [mjsUrl, wasmBuffer, detBuffer] = await Promise.all([
           resolveValidMjsUrl(primaryMjsUrl, CDN_MJS_URL),
           fetchBinaryWithFallback(primaryWasmUrl, CDN_WASM_URL),
-          fetchBinaryWithFallback(primaryModelUrl, CDN_MODEL_URL),
+          fetchBinaryWithFallback(primaryDetUrl, CDN_DET_MODEL_URL),
         ]);
 
         ort.env.wasm.numThreads = 1;
@@ -107,19 +145,48 @@ async function ensureOrtSession(baseUrl: string): Promise<ort.InferenceSession |
         };
         ort.env.wasm.wasmBinary = wasmBuffer;
 
-        const session = await ort.InferenceSession.create(new Uint8Array(modelBuffer), {
+        const detSessionPromise = ort.InferenceSession.create(new Uint8Array(detBuffer), {
           executionProviders: ['wasm'],
           graphOptimizationLevel: 'all',
         });
-        cachedSession = session;
-        return session;
+
+        const recSetupPromise = (async (): Promise<{
+          recSession: ort.InferenceSession | null;
+          ctcDict: string[] | null;
+        }> => {
+          try {
+            const [recBuffer, keysText] = await Promise.all([
+              fetchBinaryWithFallback(primaryRecUrl, CDN_REC_MODEL_URL),
+              fetchTextWithFallback(primaryKeysUrl, CDN_KEYS_URL),
+            ]);
+            const recSession = await ort.InferenceSession.create(new Uint8Array(recBuffer), {
+              executionProviders: ['wasm'],
+              graphOptimizationLevel: 'all',
+            });
+            return {
+              recSession,
+              ctcDict: parsePaddleDictText(keysText),
+            };
+          } catch {
+            return { recSession: null, ctcDict: null };
+          }
+        })();
+
+        const [detSession, recBundle] = await Promise.all([detSessionPromise, recSetupPromise]);
+        const result: LoadedOcrBundle = {
+          detSession,
+          recSession: recBundle.recSession,
+          ctcDict: recBundle.ctcDict,
+        };
+        cachedBundle = result;
+        return result;
       } catch {
-        sessionPromise = null;
-        return null;
+        bundlePromise = null;
+        return { detSession: null, recSession: null, ctcDict: null };
       }
     })();
   }
-  return sessionPromise;
+  return bundlePromise;
 }
 
 const highQueue: WorkerRequest[] = [];
@@ -128,24 +195,25 @@ let isProcessing = false;
 
 async function handleJob(job: WorkerRequest): Promise<void> {
   if (job.type === 'warmup') {
-    const session = await ensureOrtSession(job.baseUrl);
+    const bundle = await ensureOrtSessions(job.baseUrl);
     workerSelf.postMessage({
       type: 'warmup-done',
       id: job.id,
-      ok: Boolean(session),
+      ok: Boolean(bundle.detSession),
     });
     return;
   }
 
-  const session = await ensureOrtSession(job.baseUrl);
+  const bundle = await ensureOrtSessions(job.baseUrl);
   const rgba = new Uint8ClampedArray(job.rgbaBuffer);
 
-  const runDbNet: DbNetRunner | undefined = session
+  const detSession = bundle.detSession;
+  const runDbNet: DbNetRunner | undefined = detSession
     ? async (bgrChwTensor, height, width) => {
-        const inputName = session.inputNames[0];
-        const outputName = session.outputNames[0];
+        const inputName = detSession.inputNames[0];
+        const outputName = detSession.outputNames[0];
         const tensor = new ort.Tensor('float32', bgrChwTensor, [1, 3, height, width]);
-        const outputs = await session.run({ [inputName]: tensor });
+        const outputs = await detSession.run({ [inputName]: tensor });
         const outTensor = outputs[outputName];
         const data = outTensor?.data;
         if (data instanceof Float32Array) {
@@ -155,9 +223,36 @@ async function handleJob(job: WorkerRequest): Promise<void> {
       }
     : undefined;
 
+  const recSession = bundle.recSession;
+  const ctcDict = bundle.ctcDict;
+  const runRecNet: RecNetRunner | undefined =
+    recSession && ctcDict
+      ? async (bgrChwTensor, height, width) => {
+          const inputName = recSession.inputNames[0];
+          const outputName = recSession.outputNames[0];
+          const tensor = new ort.Tensor('float32', bgrChwTensor, [1, 3, height, width]);
+          const outputs = await recSession.run({ [inputName]: tensor });
+          const outTensor = outputs[outputName];
+          const dims = outTensor?.dims || [];
+          const steps = Number(dims[1] || 0);
+          const classes = Number(dims[2] || 0);
+          const rawData = outTensor?.data;
+          const logits =
+            rawData instanceof Float32Array ? rawData : Float32Array.from(rawData as ArrayLike<number>);
+          return decodePaddleRecCtc(logits, steps, classes, ctcDict);
+        }
+      : undefined;
+
   let result: CoverTextMaskResult;
   try {
-    result = await detectCoverTextMaskCore(rgba, job.width, job.height, runDbNet);
+    result = await detectCoverTextMaskCore(
+      rgba,
+      job.width,
+      job.height,
+      runDbNet,
+      runRecNet,
+      job.target
+    );
   } catch {
     result = await detectCoverTextMaskCore(rgba, job.width, job.height, undefined);
   }

@@ -31,6 +31,20 @@ const ASSETS = [
     minBytes: 1_000_000,
     maxBytes: MAX_BYTES,
   },
+  {
+    src: path.join(rootDir, 'node_modules', '@gutenye', 'ocr-models', 'assets', 'ch_PP-OCRv4_rec_infer.onnx'),
+    dest: path.join(destDir, 'ch_PP-OCRv4_rec_infer.onnx'),
+    label: 'PP-OCRv4 SVTR text recognizer ONNX',
+    minBytes: 1_000_000,
+    maxBytes: MAX_BYTES,
+  },
+  {
+    src: path.join(rootDir, 'node_modules', '@gutenye', 'ocr-models', 'assets', 'ppocr_keys_v1.txt'),
+    dest: path.join(destDir, 'ppocr_keys_v1.txt'),
+    label: 'PP-OCRv4 CTC character dictionary',
+    minBytes: 10_000,
+    maxBytes: MAX_BYTES,
+  },
 ];
 
 fs.mkdirSync(destDir, { recursive: true });

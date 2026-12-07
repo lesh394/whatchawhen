@@ -1,3 +1,21 @@
+export interface CoverTargetText {
+  title: string;
+  creator: string;
+  altTitles?: string[];
+  altCreators?: string[];
+}
+
+export interface RecNetResult {
+  text: string;
+  confidence: number;
+}
+
+export type RecNetRunner = (
+  bgrChwTensor: Float32Array,
+  height: number,
+  width: number
+) => Promise<RecNetResult>;
+
 export interface CoverTextMaskResult {
   mode: 'selective' | 'fallback-full';
   maskWidth: number;
@@ -6,6 +24,9 @@ export interface CoverTextMaskResult {
   regionCount: number;
   maskedAreaRatio: number;
   usedNeuralDetector: boolean;
+  usedTextRecognizer?: boolean;
+  matchedTexts?: string[];
+  rejectedTexts?: string[];
 }
 
 export type DbNetRunner = (
@@ -23,6 +44,12 @@ export interface HeuristicTextBox {
   highConfidenceBlock: boolean;
 }
 
+export interface OcrMatchResult {
+  kind: 'match' | 'stopword-only' | 'non-target' | 'unreadable';
+  matchedRole: 'title' | 'creator' | 'both' | null;
+  matchedTokens: string[];
+}
+
 interface GlyphBox {
   minX: number;
   maxX: number;
@@ -35,7 +62,19 @@ interface GlyphBox {
   bgShareSum: number;
 }
 
-interface ProbComponent {
+interface ViewBox {
+  minX: number;
+  maxX: number;
+  minY: number;
+  maxY: number;
+  area: number;
+  meanP: number;
+  maxP: number;
+  pixels?: number[];
+  boundaryPixels?: number[];
+}
+
+interface CandidateBox {
   minX: number;
   maxX: number;
   minY: number;
@@ -43,9 +82,16 @@ interface ProbComponent {
   bw: number;
   bh: number;
   area: number;
+  meanP: number;
+  maxP: number;
   pad: number;
-  pixels: number[];
-  boundaryPixels: number[];
+  isVertical: boolean;
+  sourcePass: string;
+  pixels?: number[];
+  boundaryPixels?: number[];
+  recText: string;
+  recConf: number;
+  match: OcrMatchResult;
 }
 
 function clamp(val: number, min: number, max: number): number {
@@ -160,6 +206,86 @@ export function rgbaToPaddleBgrChw(
   return out;
 }
 
+/**
+ * Converts a cropped text region into PP-OCRv4 SVTR recognizer tensor [1, 3, 48, W]
+ * using native BGR order normalized to [-1, 1].
+ */
+export function rgbaToPaddleRecBgrChw(
+  rgba: Uint8Array | Uint8ClampedArray,
+  width: number,
+  height: number
+): { tensor: Float32Array; width: number; height: number } {
+  const dstH = 48;
+  const dstW = clamp(Math.round((Math.max(1, width) / Math.max(1, height)) * dstH), 16, 640);
+  const resized = resizeRgbaBilinear(rgba, Math.max(1, width), Math.max(1, height), dstW, dstH);
+  const plane = dstW * dstH;
+  const tensor = new Float32Array(plane * 3);
+  const inv255 = 1 / 255;
+
+  for (let i = 0; i < plane; i++) {
+    const p = i * 4;
+    const r = resized[p] * inv255;
+    const g = resized[p + 1] * inv255;
+    const b = resized[p + 2] * inv255;
+    tensor[i] = (b - 0.5) / 0.5;
+    tensor[plane + i] = (g - 0.5) / 0.5;
+    tensor[2 * plane + i] = (r - 0.5) / 0.5;
+  }
+
+  return { tensor, width: dstW, height: dstH };
+}
+
+export function parsePaddleDictText(rawKeysText: string): string[] {
+  const keys = rawKeysText
+    .replace(/\r\n/g, '\n')
+    .split('\n')
+    .filter((line) => line.length > 0);
+  return ['<blank>', ...keys, ' '];
+}
+
+export function decodePaddleRecCtc(
+  logits: Float32Array | ArrayLike<number>,
+  steps: number,
+  numClasses: number,
+  ctcDict: readonly string[]
+): RecNetResult {
+  if (steps <= 0 || numClasses <= 1) {
+    return { text: '', confidence: 0 };
+  }
+
+  let prevIdx = 0;
+  let text = '';
+  let confSum = 0;
+  let confCount = 0;
+
+  for (let s = 0; s < steps; s++) {
+    const base = s * numClasses;
+    let bestIdx = 0;
+    let bestProb = -1;
+    for (let c = 0; c < numClasses; c++) {
+      const val = logits[base + c];
+      if (val > bestProb) {
+        bestProb = val;
+        bestIdx = c;
+      }
+    }
+    if (bestIdx !== 0 && bestIdx !== prevIdx) {
+      const ch = ctcDict[bestIdx] ?? '';
+      if (ch) {
+        text += ch;
+        confSum += bestProb;
+        confCount++;
+      }
+    }
+    prevIdx = bestIdx;
+  }
+
+  return {
+    text: text.trim(),
+    confidence: confCount > 0 ? confSum / confCount : 0,
+  };
+}
+
 export function upsampleProbBilinear(
   prob: Float32Array,
   srcW: number,
@@ -207,10 +333,561 @@ export function upsampleProbBilinear(
   return out;
 }
 
+// ---------- Image preprocessing views for hidden/unconventional cover typography ----------
+
+function applyMorphCloseGray(gray: Uint8Array, w: number, h: number): Uint8Array {
+  const dil = new Uint8Array(w * h);
+  const ero = new Uint8Array(w * h);
+
+  for (let y = 0; y < h; y++) {
+    for (let x = 0; x < w; x++) {
+      let mx = 0;
+      for (let dy = -1; dy <= 1; dy++) {
+        const ny = y + dy;
+        if (ny < 0 || ny >= h) continue;
+        const row = ny * w;
+        for (let dx = -1; dx <= 1; dx++) {
+          const nx = x + dx;
+          if (nx < 0 || nx >= w) continue;
+          const v = gray[row + nx];
+          if (v > mx) mx = v;
+        }
+      }
+      dil[y * w + x] = mx;
+    }
+  }
+
+  for (let y = 0; y < h; y++) {
+    for (let x = 0; x < w; x++) {
+      let mn = 255;
+      for (let dy = -1; dy <= 1; dy++) {
+        const ny = y + dy;
+        if (ny < 0 || ny >= h) continue;
+        const row = ny * w;
+        for (let dx = -1; dx <= 1; dx++) {
+          const nx = x + dx;
+          if (nx < 0 || nx >= w) continue;
+          const v = dil[row + nx];
+          if (v < mn) mn = v;
+        }
+      }
+      ero[y * w + x] = mn;
+    }
+  }
+
+  const out = new Uint8Array(w * h * 4);
+  for (let i = 0; i < w * h; i++) {
+    const p = i * 4;
+    const v = ero[i];
+    out[p] = v;
+    out[p + 1] = v;
+    out[p + 2] = v;
+    out[p + 3] = 255;
+  }
+  return out;
+}
+
+function morphCloseLuma(rgba: Uint8Array | Uint8ClampedArray, w: number, h: number, invert: boolean): Uint8Array {
+  const gray = new Uint8Array(w * h);
+  for (let i = 0; i < w * h; i++) {
+    const p = i * 4;
+    const luma = Math.round(0.299 * rgba[p] + 0.587 * rgba[p + 1] + 0.114 * rgba[p + 2]);
+    gray[i] = invert ? 255 - luma : luma;
+  }
+  return applyMorphCloseGray(gray, w, h);
+}
+
+function whitePopMorphClose(rgba: Uint8Array | Uint8ClampedArray, w: number, h: number): Uint8Array {
+  const gray = new Uint8Array(w * h);
+  for (let i = 0; i < w * h; i++) {
+    const p = i * 4;
+    const mn = Math.min(rgba[p], rgba[p + 1], rgba[p + 2]);
+    gray[i] = clamp(Math.round((mn - 90) * 2.2), 0, 255);
+  }
+  return applyMorphCloseGray(gray, w, h);
+}
+
+function localContrastStretch(rgba: Uint8Array | Uint8ClampedArray, w: number, h: number): Uint8Array {
+  const out = new Uint8Array(w * h * 4);
+  const total = w * h;
+
+  for (let c = 0; c < 3; c++) {
+    const hist = new Uint32Array(256);
+    for (let i = 0; i < total; i++) {
+      hist[rgba[i * 4 + c]]++;
+    }
+    let lo = 0;
+    let hi = 255;
+    let acc = 0;
+    for (let v = 0; v < 256; v++) {
+      acc += hist[v];
+      if (acc >= total * 0.02) {
+        lo = v;
+        break;
+      }
+    }
+    acc = 0;
+    for (let v = 255; v >= 0; v--) {
+      acc += hist[v];
+      if (acc >= total * 0.02) {
+        hi = v;
+        break;
+      }
+    }
+    const span = Math.max(12, hi - lo);
+    for (let i = 0; i < total; i++) {
+      out[i * 4 + c] = clamp(Math.round(((rgba[i * 4 + c] - lo) / span) * 255), 0, 255);
+    }
+  }
+  for (let i = 0; i < total; i++) {
+    out[i * 4 + 3] = 255;
+  }
+  return out;
+}
+
+function rotate90Rgba(
+  rgba: Uint8Array | Uint8ClampedArray,
+  w: number,
+  h: number,
+  direction: 'cw' | 'ccw'
+): { rgba: Uint8Array; width: number; height: number } {
+  const outW = h;
+  const outH = w;
+  const out = new Uint8Array(outW * outH * 4);
+
+  for (let y = 0; y < h; y++) {
+    for (let x = 0; x < w; x++) {
+      const rx = direction === 'cw' ? h - 1 - y : y;
+      const ry = direction === 'cw' ? x : w - 1 - x;
+      const si = (y * w + x) * 4;
+      const di = (ry * outW + rx) * 4;
+      out[di] = rgba[si];
+      out[di + 1] = rgba[si + 1];
+      out[di + 2] = rgba[si + 2];
+      out[di + 3] = rgba[si + 3];
+    }
+  }
+
+  return { rgba: out, width: outW, height: outH };
+}
+
+// ---------- Strict Title & Author/Artist Matcher ----------
+
+const TITLE_STOPWORDS = new Set([
+  'the',
+  'a',
+  'an',
+  'of',
+  'in',
+  'on',
+  'at',
+  'to',
+  'for',
+  'by',
+  'and',
+  'or',
+  'with',
+  'from',
+  'is',
+  'are',
+  'was',
+  'be',
+  'as',
+  'into',
+  'vol',
+  'volume',
+  'part',
+  'pt',
+  'no',
+]);
+
+const PLACEHOLDER_CREATORS = new Set([
+  'acclaimed musician',
+  'acclaimed author',
+  'master painter',
+  'various artists',
+  'unknown',
+]);
+
+const BOILERPLATE_PHRASES = [
+  'new york times',
+  'bestseller',
+  'best seller',
+  'parental advisory',
+  'explicit content',
+  'explicit lyrics',
+  'scholastic',
+  'penguin',
+  'harpercollins',
+  'random house',
+  'bantam',
+  'signet',
+  'del rey',
+  'simon schuster',
+  'pulitzer prize',
+  'booker prize',
+  'national book award',
+  'million copies',
+  'motion picture',
+  'netflix',
+  'a novel',
+  'unabridged',
+  'vintage',
+  'point',
+];
+
+const CONFUSABLE_GROUPS = [
+  'odcqg',
+  'iltj',
+  'efc',
+  'kxh',
+  'nmh',
+  'pbrd',
+  'uvw',
+  'ar',
+  'sz',
+];
+
+function areConfusableChars(a: string, b: string): boolean {
+  if (a === b) return true;
+  for (const grp of CONFUSABLE_GROUPS) {
+    if (grp.includes(a) && grp.includes(b)) return true;
+  }
+  return false;
+}
+
+function normalizeAsciiAlphaNum(raw: string): string {
+  return (raw || '')
+    .normalize('NFD')
+    .replace(/[\u0300-\u036f]/g, '')
+    .toLowerCase()
+    .replace(/[^a-z0-9]+/g, ' ')
+    .trim();
+}
+
+function cleanOcrDigitsAsLetters(raw: string): string {
+  return (raw || '')
+    .replace(/0/g, 'o')
+    .replace(/[1|!]/g, 'i')
+    .replace(/3/g, 'e')
+    .replace(/4/g, 'a')
+    .replace(/[5$]/g, 's')
+    .replace(/6/g, 'g')
+    .replace(/8/g, 'b');
+}
+
+function stripTrailingDisambiguator(raw: string): string {
+  return (raw || '').replace(/\s*\([^)]*\)\s*$/g, '').trim();
+}
+
+function ocrWeightedDistance(a: string, b: string): number {
+  const m = a.length;
+  const n = b.length;
+  if (m === 0) return n;
+  if (n === 0) return m;
+
+  let prev = new Float32Array(n + 1);
+  let curr = new Float32Array(n + 1);
+  for (let j = 0; j <= n; j++) prev[j] = j;
+
+  for (let i = 1; i <= m; i++) {
+    curr[0] = i;
+    const ca = a[i - 1];
+    for (let j = 1; j <= n; j++) {
+      const cb = b[j - 1];
+      const subCost = ca === cb ? 0 : areConfusableChars(ca, cb) ? 0.55 : 1.0;
+      const del = prev[j] + 1;
+      const ins = curr[j - 1] + 1;
+      const sub = prev[j - 1] + subCost;
+      curr[j] = del < ins ? (del < sub ? del : sub) : ins < sub ? ins : sub;
+    }
+    const tmp = prev;
+    prev = curr;
+    curr = tmp;
+  }
+
+  return prev[n];
+}
+
+function lcsLength(a: string, b: string): number {
+  const m = a.length;
+  const n = b.length;
+  if (m === 0 || n === 0) return 0;
+
+  let prev = new Uint16Array(n + 1);
+  let curr = new Uint16Array(n + 1);
+
+  for (let i = 1; i <= m; i++) {
+    const ca = a[i - 1];
+    for (let j = 1; j <= n; j++) {
+      if (ca === b[j - 1]) {
+        curr[j] = prev[j - 1] + 1;
+      } else {
+        curr[j] = prev[j] >= curr[j - 1] ? prev[j] : curr[j - 1];
+      }
+    }
+    const tmp = prev;
+    prev = curr;
+    curr = tmp;
+    curr.fill(0);
+  }
+
+  return prev[n];
+}
+
+function countOrderedSubsequenceChars(needle: string, haystack: string): number {
+  let matched = 0;
+  let hi = 0;
+  for (let ni = 0; ni < needle.length && hi < haystack.length; ni++) {
+    const ch = needle[ni];
+    while (hi < haystack.length && haystack[hi] !== ch) {
+      hi++;
+    }
+    if (hi < haystack.length) {
+      matched++;
+      hi++;
+    }
+  }
+  return matched;
+}
+
+interface TargetProfile {
+  titleContentTokens: string[];
+  creatorContentTokens: string[];
+  titleStopwords: Set<string>;
+  compactTargets: { compact: string; role: 'title' | 'creator' }[];
+}
+
+function buildTargetProfile(target: CoverTargetText): TargetProfile {
+  const rawTitles = [target.title, ...(target.altTitles || [])]
+    .map(stripTrailingDisambiguator)
+    .filter(Boolean);
+  const rawCreators = [target.creator, ...(target.altCreators || [])]
+    .map(stripTrailingDisambiguator)
+    .filter((c) => Boolean(c) && !PLACEHOLDER_CREATORS.has(normalizeAsciiAlphaNum(c)));
+
+  const titleContentSet = new Set<string>();
+  const creatorContentSet = new Set<string>();
+  const titleStopwords = new Set<string>();
+  const compactTargets: { compact: string; role: 'title' | 'creator' }[] = [];
+  const seenCompacts = new Set<string>();
+
+  for (const rt of rawTitles) {
+    const norm = normalizeAsciiAlphaNum(rt);
+    if (!norm) continue;
+    const tokens = norm.split(' ').filter(Boolean);
+    const nonStop = tokens.filter((t) => !TITLE_STOPWORDS.has(t));
+    const chosen = nonStop.length > 0 ? nonStop : tokens;
+    for (const t of chosen) titleContentSet.add(t);
+    if (nonStop.length > 0) {
+      for (const t of tokens) {
+        if (TITLE_STOPWORDS.has(t)) titleStopwords.add(t);
+      }
+    }
+    const compact = norm.replace(/\s+/g, '');
+    if (compact.length >= 6 && !seenCompacts.has(`t:${compact}`)) {
+      seenCompacts.add(`t:${compact}`);
+      compactTargets.push({ compact, role: 'title' });
+    }
+  }
+
+  for (const rc of rawCreators) {
+    const norm = normalizeAsciiAlphaNum(rc);
+    if (!norm) continue;
+    const tokens = norm.split(' ').filter(Boolean);
+    const nonStop = tokens.filter((t) => !TITLE_STOPWORDS.has(t) && t !== 'and');
+    const chosen = nonStop.length > 0 ? nonStop : tokens;
+    for (const t of chosen) creatorContentSet.add(t);
+    const compact = norm.replace(/\s+/g, '');
+    if (compact.length >= 6 && !seenCompacts.has(`c:${compact}`)) {
+      seenCompacts.add(`c:${compact}`);
+      compactTargets.push({ compact, role: 'creator' });
+    }
+  }
+
+  return {
+    titleContentTokens: Array.from(titleContentSet),
+    creatorContentTokens: Array.from(creatorContentSet),
+    titleStopwords,
+    compactTargets,
+  };
+}
+
+function tokenMatchesTarget(
+  targetTok: string,
+  ocrTokens: string[],
+  ocrCompact: string,
+  ocrConf: number
+): boolean {
+  const len = targetTok.length;
+  const isPureDigits = /^\d+$/.test(targetTok);
+
+  if (len <= 2 || isPureDigits) {
+    return ocrConf >= 0.5 && ocrTokens.some((ot) => ot === targetTok);
+  }
+
+  if (len === 3) {
+    return ocrTokens.some((ot) => ot === targetTok);
+  }
+
+  // Exact token or direct compact containment
+  if (ocrTokens.some((ot) => ot === targetTok)) return true;
+  if (ocrCompact.includes(targetTok)) return true;
+
+  // Per-token fuzzy match + edge truncation check ("une" -> "dune", "herber" -> "herbert")
+  for (const ot of ocrTokens) {
+    if (ot.length < 3) continue;
+    if (
+      ot.length >= len - 2 &&
+      ot.length <= len &&
+      (targetTok.startsWith(ot) || targetTok.endsWith(ot)) &&
+      len - ot.length <= 2
+    ) {
+      return true;
+    }
+    const dist = ocrWeightedDistance(ot, targetTok);
+    const sim = 1 - dist / Math.max(ot.length, len);
+    const minSim = len === 4 ? 0.72 : 0.67;
+    if (sim >= minSim) {
+      return true;
+    }
+  }
+
+  // Sliding window across compact OCR string for merged or slightly corrupted words (>= 5 chars)
+  if (len >= 5 && ocrCompact.length >= len - 1) {
+    for (let winLen = len - 1; winLen <= len + 1; winLen++) {
+      if (winLen < 4 || winLen > ocrCompact.length) continue;
+      for (let start = 0; start <= ocrCompact.length - winLen; start++) {
+        const sub = ocrCompact.slice(start, start + winLen);
+        const dist = ocrWeightedDistance(sub, targetTok);
+        const sim = 1 - dist / Math.max(sub.length, len);
+        const ordered = Math.max(
+          countOrderedSubsequenceChars(targetTok, sub),
+          countOrderedSubsequenceChars(sub, targetTok)
+        );
+        if (
+          (sim >= 0.72 && ordered >= Math.min(4, len - 1)) ||
+          (sim >= 0.76 && ordered >= Math.min(3, len - 1))
+        ) {
+          return true;
+        }
+      }
+    }
+  }
+
+  return false;
+}
+
 /**
- * Backup connected-glyph text line detector for high-contrast block display titles
- * mapped cleanly to (dstW, dstH) coordinates.
+ * Classifies recognized OCR text strictly against the item's title & author/artist.
  */
+export function matchOcrToTarget(
+  rawOcrText: string,
+  ocrConf: number,
+  target: CoverTargetText
+): OcrMatchResult {
+  const rawNorm = normalizeAsciiAlphaNum(rawOcrText);
+  if (!rawNorm) {
+    return { kind: 'unreadable', matchedRole: null, matchedTokens: [] };
+  }
+
+  const profile = buildTargetProfile(target);
+  const rawTokens = rawNorm.split(' ').filter(Boolean);
+  const rawCompact = rawNorm.replace(/\s+/g, '');
+
+  const cleanedStr = cleanOcrDigitsAsLetters(rawOcrText);
+  const cleanNorm = normalizeAsciiAlphaNum(cleanedStr);
+  const cleanTokens = cleanNorm.split(' ').filter(Boolean);
+  const cleanCompact = cleanNorm.replace(/\s+/g, '');
+
+  const matchedTitleTokens: string[] = [];
+  const matchedCreatorTokens: string[] = [];
+
+  for (const tok of profile.titleContentTokens) {
+    const isNum = /^\d+$/.test(tok);
+    const toks = isNum ? rawTokens : cleanTokens;
+    const comp = isNum ? rawCompact : cleanCompact;
+    if (tokenMatchesTarget(tok, toks, comp, ocrConf)) {
+      matchedTitleTokens.push(tok);
+    }
+  }
+
+  for (const tok of profile.creatorContentTokens) {
+    const isNum = /^\d+$/.test(tok);
+    const toks = isNum ? rawTokens : cleanTokens;
+    const comp = isNum ? rawCompact : cleanCompact;
+    if (tokenMatchesTarget(tok, toks, comp, ocrConf)) {
+      matchedCreatorTokens.push(tok);
+    }
+  }
+
+  // Full-line distressed compact target match (e.g., "THERNCLMBS" / "HERNHCEUMBS" -> "thekingoflimbs")
+  if (ocrConf >= 0.62 && cleanCompact.length >= 5) {
+    const isBoiler = BOILERPLATE_PHRASES.some((bp) => cleanCompact.includes(bp.replace(/\s+/g, '')));
+    if (!isBoiler) {
+      for (const { compact, role } of profile.compactTargets) {
+        const lcs = lcsLength(cleanCompact, compact);
+        const lcsRatio = lcs / compact.length;
+        const dist = ocrWeightedDistance(cleanCompact, compact);
+        const sim = 1 - dist / Math.max(cleanCompact.length, compact.length);
+        const minSim = compact.length >= 8 ? 0.56 : 0.61;
+        const minLcs = compact.length >= 8 ? 0.55 : 0.52;
+        if (sim >= minSim && lcsRatio >= minLcs) {
+          if (role === 'title' && matchedTitleTokens.length === 0) {
+            matchedTitleTokens.push(...profile.titleContentTokens);
+          } else if (role === 'creator' && matchedCreatorTokens.length === 0) {
+            matchedCreatorTokens.push(...profile.creatorContentTokens);
+          }
+        }
+      }
+    }
+  }
+
+  const allMatched = Array.from(new Set([...matchedTitleTokens, ...matchedCreatorTokens]));
+  if (allMatched.length > 0) {
+    const matchedRole =
+      matchedTitleTokens.length > 0 && matchedCreatorTokens.length > 0
+        ? 'both'
+        : matchedTitleTokens.length > 0
+        ? 'title'
+        : 'creator';
+    return { kind: 'match', matchedRole, matchedTokens: allMatched };
+  }
+
+  // Boilerplate guard (strictly rejects non-spoiler labels like "SCHOLASTIC", "point", "PARENTAL ADVISORY")
+  if (ocrConf >= 0.72) {
+    const joinedClean = cleanTokens.join(' ');
+    for (const phrase of BOILERPLATE_PHRASES) {
+      const phraseCompact = phrase.replace(/\s+/g, '');
+      if (joinedClean.includes(phrase) || cleanCompact.includes(phraseCompact)) {
+        return { kind: 'non-target', matchedRole: null, matchedTokens: [] };
+      }
+    }
+  }
+
+  // Pure title stopword check (e.g., "OF", "THE", "BY") — only when zero non-stopword tokens exist
+  const alphaTokens = cleanTokens.filter((t) => /[a-z]/.test(t));
+  const hasNonStopwordContent = alphaTokens.some(
+    (t) => t.length >= 3 && !profile.titleStopwords.has(t) && t !== 'by'
+  );
+  if (
+    !hasNonStopwordContent &&
+    alphaTokens.length > 0 &&
+    alphaTokens.every((t) => profile.titleStopwords.has(t) || t === 'by')
+  ) {
+    return { kind: 'stopword-only', matchedRole: null, matchedTokens: [] };
+  }
+
+  const alphaLettersCount = (cleanCompact.match(/[a-z]/g) || []).length;
+  if (ocrConf >= 0.65 && alphaLettersCount >= 3) {
+    return { kind: 'non-target', matchedRole: null, matchedTokens: [] };
+  }
+
+  return { kind: 'unreadable', matchedRole: null, matchedTokens: [] };
+}
+
+// ---------- Heuristic backup detector (retained for no-neural fallback & last-resort verification) ----------
+
 export function detectHeuristicGlyphBoxes(
   rgba: Uint8Array | Uint8ClampedArray,
   srcW: number,
@@ -417,7 +1094,6 @@ export function detectHeuristicGlyphBoxes(
 
     if (members.length < 3) continue;
 
-    // Split only if there's an unusually huge horizontal gap (> 3.2 * avgBh) inside candidate row
     let minLX = w;
     let maxLX = 0;
     let minLY = h;
@@ -453,7 +1129,6 @@ export function detectHeuristicGlyphBoxes(
     }
   }
 
-  // Merge duplicate/overlapping heuristic line boxes
   const merged: typeof rawLines = [];
   for (const line of rawLines) {
     const existing = merged.find((m) => {
@@ -494,6 +1169,8 @@ export function detectHeuristicGlyphBoxes(
     };
   });
 }
+
+// ---------- Mask painting & DBNet component helpers ----------
 
 function createDiscStamper(mask: Uint8Array, w: number, h: number) {
   const offsetCache = new Map<number, Int32Array>();
@@ -546,7 +1223,7 @@ function paintRoundedRect(
   const y1 = clamp(maxY + padY, 0, h - 1);
   const basePad = Math.min(padX, padY);
   const cornerR = Math.min(
-    Math.round(basePad * 0.65),
+    Math.round(basePad * 0.6),
     Math.floor((x1 - x0) / 3),
     Math.floor((y1 - y0) / 3)
   );
@@ -584,15 +1261,6 @@ function paintRoundedRect(
       mask[y * w + x] = 1;
     }
   }
-}
-
-function paintRoundedBox(
-  mask: Uint8Array,
-  w: number,
-  h: number,
-  box: HeuristicTextBox
-): void {
-  paintRoundedRect(mask, w, h, box.minX, box.maxX, box.minY, box.maxY, box.pad, box.pad);
 }
 
 function countMaskRegions(mask: Uint8Array, w: number, h: number): { regionCount: number; maskedPixels: number } {
@@ -635,371 +1303,1024 @@ function countMaskRegions(mask: Uint8Array, w: number, h: number): { regionCount
   return { regionCount, maskedPixels };
 }
 
-/**
- * Pure multi-scale DBNet + connected-glyph text region mask detector.
- * Returns either a binary mask (mode: 'selective') or 'fallback-full' if neither
- * the neural detector nor heuristic typography analysis could verify cover text safely.
- */
-export async function detectCoverTextMaskCore(
-  rgba: Uint8Array | Uint8ClampedArray,
-  srcW: number,
-  srcH: number,
-  runDbNet?: DbNetRunner
-): Promise<CoverTextMaskResult> {
-  const fineSize = computeDbNetTargetSize(srcW, srcH, 448, 2.0);
-  const maskW = fineSize.width;
-  const maskH = fineSize.height;
+function extractProbBoxes(
+  prob: Float32Array,
+  w: number,
+  h: number,
+  keepPixels: boolean
+): ViewBox[] {
+  const BIN_THRESH = 0.18;
+  const total = w * h;
+  const visited = new Uint8Array(total);
+  const queue = new Int32Array(total);
+  const raw: ViewBox[] = [];
 
-  let fusedProb: Float32Array | null = null;
-  let usedNeuralDetector = false;
+  for (let i = 0; i < total; i++) {
+    if (prob[i] < BIN_THRESH || visited[i] !== 0) continue;
 
-  if (runDbNet) {
-    try {
-      const fineRgba = resizeRgbaBilinear(rgba, srcW, srcH, maskW, maskH);
-      const fineTensor = rgbaToPaddleBgrChw(fineRgba, maskW, maskH);
-      const probFine = await runDbNet(fineTensor, maskH, maskW);
+    let head = 0;
+    let tail = 0;
+    queue[tail++] = i;
+    visited[i] = 1;
 
-      if (probFine && probFine.length >= maskW * maskH) {
-        fusedProb = new Float32Array(probFine.subarray(0, maskW * maskH));
-        usedNeuralDetector = true;
+    const compPixels: number[] = [];
+    const boundaryPixels: number[] = [];
+    let minX = w;
+    let maxX = 0;
+    let minY = h;
+    let maxY = 0;
+    let sumProb = 0;
+    let maxProb = 0;
 
-        const maxDim = Math.max(maskW, maskH);
-        const total = maskW * maskH;
+    while (head < tail) {
+      const cur = queue[head++];
+      const cx = cur % w;
+      const cy = (cur - cx) / w;
+      const pVal = prob[cur];
 
-        const fuseCoarsePass = async (targetSide: number, weight: number) => {
-          const size = computeDbNetTargetSize(srcW, srcH, targetSide, 1.0);
-          if (size.width === maskW && size.height === maskH) return;
-          const resized = resizeRgbaBilinear(rgba, srcW, srcH, size.width, size.height);
-          const tensor = rgbaToPaddleBgrChw(resized, size.width, size.height);
-          const prob = await runDbNet(tensor, size.height, size.width);
-          if (prob && prob.length >= size.width * size.height) {
-            const upsampled = upsampleProbBilinear(prob, size.width, size.height, maskW, maskH);
-            for (let i = 0; i < total; i++) {
-              const v = upsampled[i] * weight;
-              if (v > fusedProb![i]) {
-                fusedProb![i] = v;
-              }
-            }
+      if (keepPixels) compPixels.push(cur);
+      sumProb += pVal;
+      if (pVal > maxProb) maxProb = pVal;
+      if (cx < minX) minX = cx;
+      if (cx > maxX) maxX = cx;
+      if (cy < minY) minY = cy;
+      if (cy > maxY) maxY = cy;
+
+      if (
+        keepPixels &&
+        (cx === 0 ||
+          cx === w - 1 ||
+          cy === 0 ||
+          cy === h - 1 ||
+          prob[cur - 1] < BIN_THRESH ||
+          prob[cur + 1] < BIN_THRESH ||
+          prob[cur - w] < BIN_THRESH ||
+          prob[cur + w] < BIN_THRESH)
+      ) {
+        boundaryPixels.push(cur);
+      }
+
+      for (let dy = -1; dy <= 1; dy++) {
+        const ny = cy + dy;
+        if (ny < 0 || ny >= h) continue;
+        for (let dx = -1; dx <= 1; dx++) {
+          const nx = cx + dx;
+          if (nx < 0 || nx >= w) continue;
+          const ni = ny * w + nx;
+          if (prob[ni] >= BIN_THRESH && visited[ni] === 0) {
+            visited[ni] = 1;
+            queue[tail++] = ni;
           }
-        };
-
-        // Medium-coarse pass captures mid/large cover display headlines
-        if (maxDim > 256) {
-          await fuseCoarsePass(224, 0.95);
-        }
-        // Super-coarse pass captures massive billboard titles & stylized 3D rock/metal band logos
-        if (maxDim > 160) {
-          await fuseCoarsePass(128, 0.92);
         }
       }
-    } catch {
-      fusedProb = null;
-      usedNeuralDetector = false;
+    }
+
+    const area = tail;
+    const bw = maxX - minX + 1;
+    const bh = maxY - minY + 1;
+    const meanP = sumProb / Math.max(1, area);
+
+    const meetsThresholds =
+      area >= 8 &&
+      Math.max(bw, bh) >= 5 &&
+      Math.min(bw, bh) >= 2 &&
+      ((meanP >= 0.25 && maxProb >= 0.38) || (area >= 35 && meanP >= 0.21 && maxProb >= 0.34));
+
+    if (!meetsThresholds) continue;
+
+    raw.push({
+      minX,
+      maxX,
+      minY,
+      maxY,
+      area,
+      meanP,
+      maxP: maxProb,
+      ...(keepPixels ? { pixels: compPixels, boundaryPixels } : {}),
+    });
+  }
+
+  return mergeTightFragments(raw);
+}
+
+/**
+ * Merges only tight intra-word / adjacent glyph fragments on the same baseline so
+ * broken letters stay together during OCR recognition while distinct taglines stay separate.
+ */
+function mergeTightFragments(boxes: ViewBox[]): ViewBox[] {
+  if (boxes.length <= 1) return boxes;
+
+  const sorted = [...boxes].sort((a, b) => a.minX - b.minX);
+  const parent = sorted.map((_, idx) => idx);
+  const findRoot = (idx: number): number => {
+    let cur = idx;
+    while (parent[cur] !== cur) {
+      parent[cur] = parent[parent[cur]];
+      cur = parent[cur];
+    }
+    return cur;
+  };
+
+  for (let i = 0; i < sorted.length; i++) {
+    const a = sorted[i];
+    const hA = a.maxY - a.minY + 1;
+    const cyA = (a.minY + a.maxY) * 0.5;
+    for (let j = i + 1; j < sorted.length; j++) {
+      const b = sorted[j];
+      const hB = b.maxY - b.minY + 1;
+      const maxH = Math.max(hA, hB);
+      const minH = Math.min(hA, hB);
+      const gapX = b.minX - a.maxX;
+
+      if (gapX > 0.65 * maxH) break;
+      if (minH / maxH < 0.45) continue;
+
+      const yOv = Math.min(a.maxY, b.maxY) - Math.max(a.minY, b.minY) + 1;
+      const cyB = (b.minY + b.maxY) * 0.5;
+      if (yOv < 0.4 * minH && Math.abs(cyA - cyB) > 0.4 * maxH) continue;
+
+      const rA = findRoot(i);
+      const rB = findRoot(j);
+      if (rA !== rB) parent[rB] = rA;
     }
   }
 
-  const dilatedMask = new Uint8Array(maskW * maskH);
-  const keptComponents: ProbComponent[] = [];
-
-  if (usedNeuralDetector && fusedProb) {
-    const BIN_THRESH = 0.17;
-    const total = maskW * maskH;
-    const visited = new Uint8Array(total);
-    const queue = new Int32Array(total);
-    const maxPadAllowed = Math.max(10, Math.round(Math.max(maskW, maskH) * 0.095));
-
-    for (let i = 0; i < total; i++) {
-      if (fusedProb[i] < BIN_THRESH || visited[i] !== 0) continue;
-
-      let head = 0;
-      let tail = 0;
-      queue[tail++] = i;
-      visited[i] = 1;
-
-      const compPixels: number[] = [];
-      const boundaryPixels: number[] = [];
-      let minX = maskW;
-      let maxX = 0;
-      let minY = maskH;
-      let maxY = 0;
-      let sumProb = 0;
-      let maxProb = 0;
-      let perimeter = 0;
-
-      while (head < tail) {
-        const cur = queue[head++];
-        const cx = cur % maskW;
-        const cy = (cur - cx) / maskW;
-        const pVal = fusedProb[cur];
-
-        compPixels.push(cur);
-        sumProb += pVal;
-        if (pVal > maxProb) maxProb = pVal;
-        if (cx < minX) minX = cx;
-        if (cx > maxX) maxX = cx;
-        if (cy < minY) minY = cy;
-        if (cy > maxY) maxY = cy;
-
-        if (
-          cx === 0 ||
-          cx === maskW - 1 ||
-          cy === 0 ||
-          cy === maskH - 1 ||
-          fusedProb[cur - 1] < BIN_THRESH ||
-          fusedProb[cur + 1] < BIN_THRESH ||
-          fusedProb[cur - maskW] < BIN_THRESH ||
-          fusedProb[cur + maskW] < BIN_THRESH
-        ) {
-          perimeter++;
-          boundaryPixels.push(cur);
-        }
-
-        for (let dy = -1; dy <= 1; dy++) {
-          const ny = cy + dy;
-          if (ny < 0 || ny >= maskH) continue;
-          for (let dx = -1; dx <= 1; dx++) {
-            const nx = cx + dx;
-            if (nx < 0 || nx >= maskW) continue;
-            const ni = ny * maskW + nx;
-            if (fusedProb[ni] >= BIN_THRESH && visited[ni] === 0) {
-              visited[ni] = 1;
-              queue[tail++] = ni;
-            }
-          }
-        }
-      }
-
-      const area = compPixels.length;
-      const bw = maxX - minX + 1;
-      const bh = maxY - minY + 1;
-      const meanProb = sumProb / Math.max(1, area);
-
-      const meetsThresholds =
-        area >= 8 &&
-        Math.max(bw, bh) >= 5 &&
-        Math.min(bw, bh) >= 2 &&
-        ((meanProb >= 0.25 && maxProb >= 0.38) || (area >= 40 && meanProb >= 0.21 && maxProb >= 0.33));
-
-      if (!meetsThresholds) continue;
-
-      const thickness = clamp(
-        Math.round(((2 * area) / Math.max(1, perimeter)) * 2.1),
-        4,
-        Math.min(bw, bh) + 4
-      );
-      const pad = clamp(Math.round(thickness * 0.95 + 5), 7, maxPadAllowed);
-
-      for (const px of compPixels) {
-        dilatedMask[px] = 1;
-      }
-
-      const bPixels = [...boundaryPixels];
-      // Add subtle horizontal end-caps for wide word segments so terminal strokes don't peek out
-      if (bw >= bh * 1.15) {
-        const capW = Math.round(pad * 0.75);
-        if (capW > 0) {
-          const capY0 = minY + Math.floor(bh * 0.12);
-          const capY1 = maxY - Math.floor(bh * 0.12);
-          const leftCapX = Math.max(0, minX - capW);
-          const rightCapX = Math.min(maskW - 1, maxX + capW);
-          for (let y = capY0; y <= capY1; y++) {
-            bPixels.push(y * maskW + leftCapX);
-            bPixels.push(y * maskW + rightCapX);
-            for (let x = leftCapX; x <= minX; x++) {
-              dilatedMask[y * maskW + x] = 1;
-            }
-            for (let x = maxX; x <= rightCapX; x++) {
-              dilatedMask[y * maskW + x] = 1;
-            }
-          }
-        }
-      }
-
-      keptComponents.push({
-        minX,
-        maxX,
-        minY,
-        maxY,
-        bw,
-        bh,
-        area,
-        pad,
-        pixels: compPixels,
-        boundaryPixels: bPixels,
+  const groups = new Map<number, ViewBox>();
+  for (let i = 0; i < sorted.length; i++) {
+    const b = sorted[i];
+    const root = findRoot(i);
+    const existing = groups.get(root);
+    if (!existing) {
+      groups.set(root, {
+        ...b,
+        ...(b.pixels ? { pixels: [...b.pixels] } : {}),
+        ...(b.boundaryPixels ? { boundaryPixels: [...b.boundaryPixels] } : {}),
       });
+    } else {
+      const totArea = existing.area + b.area;
+      existing.meanP = (existing.meanP * existing.area + b.meanP * b.area) / Math.max(1, totArea);
+      existing.maxP = Math.max(existing.maxP, b.maxP);
+      existing.area = totArea;
+      existing.minX = Math.min(existing.minX, b.minX);
+      existing.maxX = Math.max(existing.maxX, b.maxX);
+      existing.minY = Math.min(existing.minY, b.minY);
+      existing.maxY = Math.max(existing.maxY, b.maxY);
+      if (existing.pixels && b.pixels) existing.pixels.push(...b.pixels);
+      if (existing.boundaryPixels && b.boundaryPixels) {
+        existing.boundaryPixels.push(...b.boundaryPixels);
+      }
     }
+  }
 
-    const stampDisc = createDiscStamper(dilatedMask, maskW, maskH);
+  return Array.from(groups.values());
+}
 
-    const isBarEligible = (c: ProbComponent) => {
-      const boxFill = c.area / Math.max(1, c.bw * c.bh);
-      return (
-        c.bw >= c.bh * 1.15 ||
-        boxFill >= 0.26 ||
-        (c.bh >= c.bw * 1.8 && boxFill >= 0.24)
-      );
+function cropRgbaRect(
+  src: Uint8Array | Uint8ClampedArray,
+  sw: number,
+  sh: number,
+  x0: number,
+  y0: number,
+  x1: number,
+  y1: number
+): { rgba: Uint8Array; width: number; height: number } {
+  const cx0 = clamp(x0, 0, sw - 1);
+  const cy0 = clamp(y0, 0, sh - 1);
+  const cx1 = clamp(x1, cx0, sw - 1);
+  const cy1 = clamp(y1, cy0, sh - 1);
+  const cw = Math.max(1, cx1 - cx0 + 1);
+  const ch = Math.max(1, cy1 - cy0 + 1);
+  const out = new Uint8Array(cw * ch * 4);
+
+  for (let y = 0; y < ch; y++) {
+    const srcRow = (cy0 + y) * sw;
+    const dstRow = y * cw;
+    for (let x = 0; x < cw; x++) {
+      const si = (srcRow + cx0 + x) * 4;
+      const di = (dstRow + x) * 4;
+      out[di] = src[si];
+      out[di + 1] = src[si + 1];
+      out[di + 2] = src[si + 2];
+      out[di + 3] = 255;
+    }
+  }
+  return { rgba: out, width: cw, height: ch };
+}
+
+function computeBoxCoverageOfNew(
+  existing: { minX: number; maxX: number; minY: number; maxY: number },
+  candidate: { minX: number; maxX: number; minY: number; maxY: number }
+): number {
+  const ix0 = Math.max(existing.minX, candidate.minX);
+  const ix1 = Math.min(existing.maxX, candidate.maxX);
+  const iy0 = Math.max(existing.minY, candidate.minY);
+  const iy1 = Math.min(existing.maxY, candidate.maxY);
+  if (ix1 < ix0 || iy1 < iy0) return 0;
+  const inter = (ix1 - ix0 + 1) * (iy1 - iy0 + 1);
+  const candArea = Math.max(1, (candidate.maxX - candidate.minX + 1) * (candidate.maxY - candidate.minY + 1));
+  return inter / candArea;
+}
+
+async function recognizeBoxOnView(
+  viewRgba: Uint8Array | Uint8ClampedArray,
+  viewW: number,
+  viewH: number,
+  minX: number,
+  maxX: number,
+  minY: number,
+  maxY: number,
+  runRecNet: RecNetRunner,
+  stretchXFactor = 1.0
+): Promise<RecNetResult> {
+  const bh = Math.max(2, maxY - minY + 1);
+  const padX = clamp(Math.round(bh * 0.65 + 4), 6, Math.round(viewW * 0.14));
+  const padY = clamp(Math.round(bh * 0.8 + 4), 5, Math.round(viewH * 0.14));
+  const crop = cropRgbaRect(viewRgba, viewW, viewH, minX - padX, minY - padY, maxX + padX, maxY + padY);
+
+  let recSource = crop;
+  if (stretchXFactor > 1.05 && crop.width > 4) {
+    const newW = Math.min(640, Math.round(crop.width * stretchXFactor));
+    recSource = {
+      rgba: resizeRgbaBilinear(crop.rgba, crop.width, crop.height, newW, crop.height),
+      width: newW,
+      height: crop.height,
     };
+  }
 
-    // Bridge collinear horizontal word gaps BEFORE morphological disc dilation & union collinear line bars
-    const sorted = [...keptComponents].sort((a, b) => a.minX - b.minX);
-    const parent = sorted.map((_, idx) => idx);
-    const findRoot = (idx: number): number => {
-      let cur = idx;
-      while (parent[cur] !== cur) {
-        parent[cur] = parent[parent[cur]];
-        cur = parent[cur];
-      }
-      return cur;
-    };
+  const { tensor, width, height } = rgbaToPaddleRecBgrChw(recSource.rgba, recSource.width, recSource.height);
+  return runRecNet(tensor, height, width);
+}
 
-    for (let i = 0; i < sorted.length; i++) {
-      const a = sorted[i];
-      const cyA = (a.minY + a.maxY) * 0.5;
-      for (let j = i + 1; j < sorted.length; j++) {
-        const b = sorted[j];
-        const gapX = b.minX - a.maxX;
-        if (gapX <= 0) continue;
+function makeCandidateBox(
+  minX: number,
+  maxX: number,
+  minY: number,
+  maxY: number,
+  area: number,
+  meanP: number,
+  maxP: number,
+  isVertical: boolean,
+  sourcePass: string,
+  maskW: number,
+  maskH: number,
+  pixels?: number[],
+  boundaryPixels?: number[]
+): CandidateBox {
+  const bw = Math.max(1, maxX - minX + 1);
+  const bh = Math.max(1, maxY - minY + 1);
+  const maxPadAllowed = Math.max(10, Math.round(Math.max(maskW, maskH) * 0.085));
+  const strokeBasis = isVertical ? bw : bh;
+  const pad = clamp(Math.round(strokeBasis * 0.6 + 4), 5, maxPadAllowed);
 
-        const maxH = Math.max(a.bh, b.bh);
-        if (gapX > 4.5 * maxH) break;
+  return {
+    minX: clamp(minX, 0, maskW - 1),
+    maxX: clamp(maxX, 0, maskW - 1),
+    minY: clamp(minY, 0, maskH - 1),
+    maxY: clamp(maxY, 0, maskH - 1),
+    bw,
+    bh,
+    area,
+    meanP,
+    maxP,
+    pad,
+    isVertical,
+    sourcePass,
+    pixels,
+    boundaryPixels,
+    recText: '',
+    recConf: 0,
+    match: { kind: 'unreadable', matchedRole: null, matchedTokens: [] },
+  };
+}
 
-        const minH = Math.min(a.bh, b.bh);
-        if (minH / maxH < 0.38) continue;
+function paintFinalSurgicalMask(
+  mask: Uint8Array,
+  maskW: number,
+  maskH: number,
+  kept: readonly CandidateBox[],
+  nonTargets: readonly CandidateBox[] = []
+): void {
+  const stampDisc = createDiscStamper(mask, maskW, maskH);
+  const maxPadXAllowed = Math.round(maskW * 0.095);
+  const maxPadYAllowed = Math.round(maskH * 0.085);
 
-        const yOv = Math.min(a.maxY, b.maxY) - Math.max(a.minY, b.minY) + 1;
-        const cyB = (b.minY + b.maxY) * 0.5;
-        const cyDelta = Math.abs(cyA - cyB);
-        if (yOv < 0.35 * minH && cyDelta > 0.48 * maxH) continue;
-
-        const maxAllowedGap =
-          yOv >= 0.65 * minH &&
-          cyDelta <= 0.25 * maxH &&
-          minH / maxH >= 0.6 &&
-          (a.bw >= a.bh * 2.0 || b.bw >= b.bh * 2.0)
-            ? 4.5 * maxH
-            : 2.4 * maxH;
-        if (gapX > maxAllowedGap) continue;
-
-        if (isBarEligible(a) && isBarEligible(b)) {
-          const rA = findRoot(i);
-          const rB = findRoot(j);
-          if (rA !== rB) parent[rB] = rA;
-        }
-
-        const bridgePad = Math.max(a.pad, b.pad);
-        let bridgeY0 = Math.max(a.minY, b.minY);
-        let bridgeY1 = Math.min(a.maxY, b.maxY);
-        if (bridgeY0 > bridgeY1) {
-          const midY = Math.round((cyA + cyB) * 0.5);
-          bridgeY0 = Math.max(0, midY - Math.floor(minH * 0.35));
-          bridgeY1 = Math.min(maskH - 1, midY + Math.floor(minH * 0.35));
-        }
-
-        const startX = clamp(a.maxX, 0, maskW - 1);
-        const endX = clamp(b.minX, 0, maskW - 1);
-        for (let y = bridgeY0; y <= bridgeY1; y++) {
-          for (let x = startX; x <= endX; x++) {
-            dilatedMask[y * maskW + x] = 1;
-          }
-        }
-        for (let x = startX; x <= endX; x += Math.max(1, Math.floor(bridgePad * 0.4))) {
-          stampDisc(x, bridgeY0, bridgePad + 1);
-          if (bridgeY1 !== bridgeY0) {
-            stampDisc(x, bridgeY1, bridgePad + 1);
-          }
-        }
-        stampDisc(endX, bridgeY0, bridgePad + 1);
-        stampDisc(endX, bridgeY1, bridgePad + 1);
+  const clampPadAgainstNonTargets = (
+    c: CandidateBox,
+    rawPadLeft: number,
+    rawPadRight: number,
+    rawPadTop: number,
+    rawPadBottom: number
+  ) => {
+    let padTop = rawPadTop;
+    let padBottom = rawPadBottom;
+    for (const nt of nonTargets) {
+      const xOverlap =
+        Math.min(c.maxX + rawPadRight, nt.maxX) - Math.max(c.minX - rawPadLeft, nt.minX);
+      if (xOverlap <= 0) continue;
+      if (nt.maxY < c.minY) {
+        padTop = Math.min(padTop, Math.max(2, c.minY - nt.maxY - 4));
+      } else if (nt.minY > c.maxY) {
+        padBottom = Math.min(padBottom, Math.max(2, nt.minY - c.maxY - 4));
       }
     }
+    return { padTop, padBottom };
+  };
 
-    // Paint full-corner padded rounded rectangles for horizontal/vertical word bars & collinear line groups
-    const lineGroups = new Map<
-      number,
-      { minX: number; maxX: number; minY: number; maxY: number; pad: number; count: number }
-    >();
-    const maxPadXAllowed = Math.round(maskW * 0.11);
-
-    for (let i = 0; i < sorted.length; i++) {
-      const comp = sorted[i];
-      if (!isBarEligible(comp)) continue;
-
-      const padX =
-        comp.bw >= comp.bh * 1.2
-          ? clamp(Math.round(comp.pad * 1.2 + comp.bw * 0.035), 8, maxPadXAllowed)
-          : comp.pad;
-      paintRoundedRect(
-        dilatedMask,
-        maskW,
-        maskH,
-        comp.minX,
-        comp.maxX,
-        comp.minY,
-        comp.maxY,
-        padX,
-        comp.pad
-      );
-
-      const root = findRoot(i);
-      const grp = lineGroups.get(root);
-      if (!grp) {
-        lineGroups.set(root, {
-          minX: comp.minX,
-          maxX: comp.maxX,
-          minY: comp.minY,
-          maxY: comp.maxY,
-          pad: comp.pad,
-          count: 1,
-        });
-      } else {
-        grp.minX = Math.min(grp.minX, comp.minX);
-        grp.maxX = Math.max(grp.maxX, comp.maxX);
-        grp.minY = Math.min(grp.minY, comp.minY);
-        grp.maxY = Math.max(grp.maxY, comp.maxY);
-        grp.pad = Math.max(grp.pad, comp.pad);
-        grp.count += 1;
+  for (const c of kept) {
+    if (c.pixels) {
+      for (const px of c.pixels) {
+        mask[px] = 1;
       }
     }
 
-    for (const grp of lineGroups.values()) {
-      if (grp.count < 2) continue;
-      const gBw = grp.maxX - grp.minX + 1;
-      const gBh = grp.maxY - grp.minY + 1;
-      const padX =
-        gBw >= gBh * 1.2
-          ? clamp(Math.round(grp.pad * 1.2 + gBw * 0.035), 8, maxPadXAllowed)
-          : grp.pad;
-      paintRoundedRect(dilatedMask, maskW, maskH, grp.minX, grp.maxX, grp.minY, grp.maxY, padX, grp.pad);
+    let boxPadYTop = 0;
+    let boxPadYBot = 0;
+    let boxPadX = 0;
+
+    if (c.isVertical || c.bh > c.bw * 1.6) {
+      boxPadX = clamp(Math.round(c.bw * 0.6 + 4), 5, maxPadXAllowed);
+      const padY = clamp(Math.round(c.bw * 0.52 + c.bh * 0.04 + 4), 6, maxPadYAllowed);
+      boxPadYTop = padY;
+      boxPadYBot = padY;
+    } else if (c.sourcePass === 'tierA') {
+      const padY = clamp(Math.round(c.bh * 0.52 + 3), 4, Math.round(maskH * 0.065));
+      boxPadX = clamp(Math.round(c.bh * 0.48 + c.bw * 0.03 + 4), 5, maxPadXAllowed);
+      const clamped = clampPadAgainstNonTargets(c, boxPadX, boxPadX, padY, padY);
+      boxPadYTop = clamped.padTop;
+      boxPadYBot = clamped.padBottom;
+    } else {
+      const padY = clamp(Math.round(c.bh * 0.55 + 3), 4, Math.round(maskH * 0.07));
+      boxPadX = clamp(Math.round(c.bh * 0.5 + c.bw * 0.03 + 4), 5, maxPadXAllowed);
+      const clamped = clampPadAgainstNonTargets(c, boxPadX, boxPadX, padY, padY);
+      boxPadYTop = clamped.padTop;
+      boxPadYBot = clamped.padBottom;
     }
 
-    // Morphological disc dilation around every component boundary (preserves curved/arched contour softness)
-    for (const comp of keptComponents) {
-      const r = comp.pad + 1;
-      for (const bIdx of comp.boundaryPixels) {
+    const effPadY = Math.round((boxPadYTop + boxPadYBot) * 0.5);
+    const yMinEff = clamp(c.minY - boxPadYTop, 0, maskH - 1);
+    const yMaxEff = clamp(c.maxY + boxPadYBot, 0, maskH - 1);
+    paintRoundedRect(mask, maskW, maskH, c.minX, c.maxX, yMinEff, yMaxEff, boxPadX, 0);
+
+    if (c.boundaryPixels && c.boundaryPixels.length > 0 && effPadY >= 4) {
+      const r = Math.max(3, Math.min(effPadY, Math.round(c.pad * 0.75)));
+      for (const bIdx of c.boundaryPixels) {
         const bx = bIdx % maskW;
         const by = (bIdx - bx) / maskW;
+        if (by - r < yMinEff || by + r > yMaxEff) continue;
         stampDisc(bx, by, r);
       }
     }
   }
 
-  // Backup connected-glyph text line detection
-  const heuristicBoxes = detectHeuristicGlyphBoxes(rgba, srcW, srcH, maskW, maskH);
-  if (usedNeuralDetector) {
-    for (const box of heuristicBoxes) {
-      if (box.highConfidenceBlock) {
-        paintRoundedBox(dilatedMask, maskW, maskH, box);
-      }
+  // Bridge horizontal gaps strictly between two kept collinear text candidates on the same line
+  const horiz = [...kept].filter((k) => !k.isVertical).sort((a, b) => a.minX - b.minX);
+  for (let i = 0; i < horiz.length; i++) {
+    const a = horiz[i];
+    const cyA = (a.minY + a.maxY) * 0.5;
+    for (let j = i + 1; j < horiz.length; j++) {
+      const b = horiz[j];
+      const gapX = b.minX - a.maxX;
+      if (gapX <= 0) continue;
+
+      const maxH = Math.max(a.bh, b.bh);
+      const minH = Math.min(a.bh, b.bh);
+      if (gapX > 2.0 * maxH) break;
+      if (minH / maxH < 0.45) continue;
+
+      const yOv = Math.min(a.maxY, b.maxY) - Math.max(a.minY, b.minY) + 1;
+      const cyB = (b.minY + b.maxY) * 0.5;
+      if (yOv < 0.35 * minH && Math.abs(cyA - cyB) > 0.4 * maxH) continue;
+
+      const bridgePadY = clamp(Math.round(maxH * 0.65 + 4), 5, maxPadYAllowed);
+      paintRoundedRect(
+        mask,
+        maskW,
+        maskH,
+        a.maxX,
+        b.minX,
+        Math.min(a.minY, b.minY),
+        Math.max(a.maxY, b.maxY),
+        2,
+        bridgePadY
+      );
     }
-  } else {
-    for (const box of heuristicBoxes) {
-      paintRoundedBox(dilatedMask, maskW, maskH, box);
+  }
+}
+
+/**
+ * Adaptive two-tier multi-view DBNet text detector + PP-OCRv4 SVTR recognizer:
+ * 1. Tier A runs multi-scale DBNet on the natural image.
+ * 2. When `runRecNet` + `targetText` are provided, every box is read and checked strictly
+ *    against the work's title & author/artist.
+ * 3. If title or creator is still missing, Tier B probes morphological-close, white-pop+stretch,
+ *    inverted-luma, contrast-stretched, and 90-degree rotated views until both are covered.
+ */
+export async function detectCoverTextMaskCore(
+  rgba: Uint8Array | Uint8ClampedArray,
+  srcW: number,
+  srcH: number,
+  runDbNet?: DbNetRunner,
+  runRecNet?: RecNetRunner,
+  targetText?: CoverTargetText
+): Promise<CoverTextMaskResult> {
+  const fineSize = computeDbNetTargetSize(srcW, srcH, 448, 2.0);
+  const maskW = fineSize.width;
+  const maskH = fineSize.height;
+
+  let fineRgba: Uint8Array | null = null;
+  let probFine: Float32Array | null = null;
+  let usedNeuralDetector = false;
+
+  if (runDbNet) {
+    try {
+      fineRgba = resizeRgbaBilinear(rgba, srcW, srcH, maskW, maskH);
+      const fineTensor = rgbaToPaddleBgrChw(fineRgba, maskW, maskH);
+      const outFine = await runDbNet(fineTensor, maskH, maskW);
+
+      if (outFine && outFine.length >= maskW * maskH) {
+        probFine = new Float32Array(outFine.subarray(0, maskW * maskH));
+        usedNeuralDetector = true;
+      }
+    } catch {
+      probFine = null;
+      usedNeuralDetector = false;
     }
   }
 
-  const { regionCount, maskedPixels } = countMaskRegions(dilatedMask, maskW, maskH);
+  const dilatedMask = new Uint8Array(maskW * maskH);
+  const matchedTexts: string[] = [];
+  const rejectedTexts: string[] = [];
+  let usedTextRecognizer = false;
 
-  if (!usedNeuralDetector && regionCount === 0) {
+  const canRecognizeAndFilter = Boolean(
+    usedNeuralDetector && runDbNet && runRecNet && targetText && fineRgba && probFine
+  );
+
+  // Legacy neural path (no recognizer or no target metadata): keep fused multi-scale behavior
+  if (usedNeuralDetector && probFine && !canRecognizeAndFilter) {
+    const fusedProb = new Float32Array(probFine);
+    const maxDim = Math.max(maskW, maskH);
+    const total = maskW * maskH;
+    const fuseCoarseLegacy = async (targetSide: number, weight: number) => {
+      const size = computeDbNetTargetSize(srcW, srcH, targetSide, 1.0);
+      if (size.width === maskW && size.height === maskH) return;
+      const resized = resizeRgbaBilinear(rgba, srcW, srcH, size.width, size.height);
+      const tensor = rgbaToPaddleBgrChw(resized, size.width, size.height);
+      const prob = await runDbNet!(tensor, size.height, size.width);
+      if (prob && prob.length >= size.width * size.height) {
+        const upsampled = upsampleProbBilinear(prob, size.width, size.height, maskW, maskH);
+        for (let i = 0; i < total; i++) {
+          const v = upsampled[i] * weight;
+          if (v > fusedProb[i]) fusedProb[i] = v;
+        }
+      }
+    };
+    if (runDbNet && maxDim > 256) await fuseCoarseLegacy(224, 0.95);
+    if (runDbNet && maxDim > 160) await fuseCoarseLegacy(128, 0.92);
+
+    const viewBoxes = extractProbBoxes(fusedProb, maskW, maskH, true);
+    const candidates = viewBoxes.map((b) =>
+      makeCandidateBox(
+        b.minX,
+        b.maxX,
+        b.minY,
+        b.maxY,
+        b.area,
+        b.meanP,
+        b.maxP,
+        b.maxY - b.minY > (b.maxX - b.minX) * 1.6,
+        'tierA-fine',
+        maskW,
+        maskH,
+        b.pixels,
+        b.boundaryPixels
+      )
+    );
+    paintFinalSurgicalMask(dilatedMask, maskW, maskH, candidates);
+
+    const heuristicBoxes = detectHeuristicGlyphBoxes(rgba, srcW, srcH, maskW, maskH);
+    for (const box of heuristicBoxes) {
+      if (box.highConfidenceBlock) {
+        paintRoundedRect(dilatedMask, maskW, maskH, box.minX, box.maxX, box.minY, box.maxY, box.pad, box.pad);
+      }
+    }
+
+    const { regionCount, maskedPixels } = countMaskRegions(dilatedMask, maskW, maskH);
+    return {
+      mode: 'selective',
+      maskWidth: maskW,
+      maskHeight: maskH,
+      mask: dilatedMask,
+      regionCount,
+      maskedAreaRatio: maskedPixels / Math.max(1, maskW * maskH),
+      usedNeuralDetector,
+    };
+  }
+
+  // Full intelligent multi-view DBNet + SVTR recognizer + title/creator filter
+  if (canRecognizeAndFilter && runDbNet && runRecNet && targetText && fineRgba && probFine) {
+    usedTextRecognizer = true;
+    const targetProfile = buildTargetProfile(targetText);
+    const hasMeaningfulCreator = targetProfile.creatorContentTokens.length > 0;
+    const matchedTitleSet = new Set<string>();
+    const matchedCreatorSet = new Set<string>();
+    const allCandidates: CandidateBox[] = [];
+
+    const registerMatchCoverage = (m: OcrMatchResult) => {
+      if (m.kind !== 'match') return;
+      for (const tok of m.matchedTokens) {
+        if (targetProfile.titleContentTokens.includes(tok)) matchedTitleSet.add(tok);
+        if (targetProfile.creatorContentTokens.includes(tok)) matchedCreatorSet.add(tok);
+      }
+    };
+
+    const requiredTitleTokens =
+      targetProfile.titleContentTokens.length <= 2
+        ? targetProfile.titleContentTokens.length
+        : Math.max(2, Math.ceil(targetProfile.titleContentTokens.length * 0.7));
+
+    const isTitleSatisfied = (): boolean =>
+      targetProfile.titleContentTokens.length === 0 ||
+      matchedTitleSet.size >= requiredTitleTokens;
+
+    const isCreatorSatisfied = (): boolean =>
+      !hasMeaningfulCreator || matchedCreatorSet.size >= 1;
+
+    const evaluateCandidateWithView = async (
+      cand: CandidateBox,
+      viewRgba: Uint8Array,
+      viewW: number,
+      viewH: number,
+      vx0: number,
+      vx1: number,
+      vy0: number,
+      vy1: number
+    ) => {
+      const rec1 = await recognizeBoxOnView(viewRgba, viewW, viewH, vx0, vx1, vy0, vy1, runRecNet, 1.0);
+      let bestRec = rec1;
+      let bestMatch = matchOcrToTarget(rec1.text, rec1.confidence, targetText);
+
+      // For non-matching boxes on coarse/enhanced views, also check natural fineRgba (and 1.4x X-stretch)
+      if (bestMatch.kind !== 'match' && viewRgba !== fineRgba && !cand.isVertical) {
+        const recRaw = await recognizeBoxOnView(
+          fineRgba,
+          maskW,
+          maskH,
+          cand.minX,
+          cand.maxX,
+          cand.minY,
+          cand.maxY,
+          runRecNet,
+          1.0
+        );
+        const rawMatch = matchOcrToTarget(recRaw.text, recRaw.confidence, targetText);
+        if (rawMatch.kind === 'match') {
+          bestRec = recRaw;
+          bestMatch = rawMatch;
+        }
+      }
+
+      if (bestMatch.kind !== 'match' && !cand.isVertical && cand.bw >= cand.bh * 1.4) {
+        const recStretch = await recognizeBoxOnView(
+          viewRgba,
+          viewW,
+          viewH,
+          vx0,
+          vx1,
+          vy0,
+          vy1,
+          runRecNet,
+          1.4
+        );
+        const stretchMatch = matchOcrToTarget(recStretch.text, recStretch.confidence, targetText);
+        if (stretchMatch.kind === 'match') {
+          bestRec = recStretch;
+          bestMatch = stretchMatch;
+        }
+      }
+
+      cand.recText = bestRec.text;
+      cand.recConf = bestRec.confidence;
+      cand.match = bestMatch;
+      registerMatchCoverage(bestMatch);
+      allCandidates.push(cand);
+    };
+
+    // --- Tier A: High-res fine DBNet pass (448px) keeps every line cleanly separated ---
+    const tierABoxes = extractProbBoxes(probFine, maskW, maskH, true);
+    for (const b of tierABoxes) {
+      const cand = makeCandidateBox(
+        b.minX,
+        b.maxX,
+        b.minY,
+        b.maxY,
+        b.area,
+        b.meanP,
+        b.maxP,
+        b.maxY - b.minY > (b.maxX - b.minX) * 1.6,
+        'tierA-fine',
+        maskW,
+        maskH,
+        b.pixels,
+        b.boundaryPixels
+      );
+      await evaluateCandidateWithView(
+        cand,
+        fineRgba,
+        maskW,
+        maskH,
+        cand.minX,
+        cand.maxX,
+        cand.minY,
+        cand.maxY
+      );
+    }
+
+    // --- Tier B: Coarser scales (224/128) + Hidden/Distressed/Rotated views ---
+    if (!isTitleSatisfied() || !isCreatorSatisfied()) {
+      const maxDim = Math.max(maskW, maskH);
+      const s224 = computeDbNetTargetSize(srcW, srcH, 224, 1.0);
+      const s128 = computeDbNetTargetSize(srcW, srcH, 128, 1.0);
+      const s320 = computeDbNetTargetSize(srcW, srcH, 320, 1.0);
+      const s288 = computeDbNetTargetSize(srcW, srcH, 288, 1.0);
+      const s256 = computeDbNetTargetSize(srcW, srcH, 256, 1.0);
+
+      let r320: Uint8Array | null = null;
+      let r288: Uint8Array | null = null;
+      let r256: Uint8Array | null = null;
+      const getR320 = () => (r320 ??= resizeRgbaBilinear(rgba, srcW, srcH, s320.width, s320.height));
+      const getR288 = () => (r288 ??= resizeRgbaBilinear(rgba, srcW, srcH, s288.width, s288.height));
+      const getR256 = () => (r256 ??= resizeRgbaBilinear(rgba, srcW, srcH, s256.width, s256.height));
+
+      const stretchW = Math.min(448, Math.max(64, Math.round((s288.width * 1.65) / 32) * 32));
+      const stretchH = s288.height;
+
+      type TierBSpec = {
+        name: string;
+        enabled?: boolean;
+        buildView: () => { rgba: Uint8Array; width: number; height: number; rot?: 'cw' | 'ccw' };
+      };
+
+      const tierBSpecs: TierBSpec[] = [
+        {
+          name: 'tierB-224',
+          enabled: maxDim > 256 && (s224.width !== maskW || s224.height !== maskH),
+          buildView: () => ({
+            rgba: resizeRgbaBilinear(rgba, srcW, srcH, s224.width, s224.height),
+            width: s224.width,
+            height: s224.height,
+          }),
+        },
+        {
+          name: 'morphCloseBright',
+          buildView: () => ({
+            rgba: morphCloseLuma(getR320(), s320.width, s320.height, false),
+            width: s320.width,
+            height: s320.height,
+          }),
+        },
+        {
+          name: 'whitePopStretch',
+          buildView: () => {
+            const stretched = resizeRgbaBilinear(rgba, srcW, srcH, stretchW, stretchH);
+            return {
+              rgba: whitePopMorphClose(stretched, stretchW, stretchH),
+              width: stretchW,
+              height: stretchH,
+            };
+          },
+        },
+        {
+          name: 'tierB-128',
+          enabled: maxDim > 160 && (s128.width !== maskW || s128.height !== maskH),
+          buildView: () => ({
+            rgba: resizeRgbaBilinear(rgba, srcW, srcH, s128.width, s128.height),
+            width: s128.width,
+            height: s128.height,
+          }),
+        },
+        {
+          name: 'morphCloseDark',
+          buildView: () => ({
+            rgba: morphCloseLuma(getR320(), s320.width, s320.height, true),
+            width: s320.width,
+            height: s320.height,
+          }),
+        },
+        {
+          name: 'contrastStretch',
+          buildView: () => ({
+            rgba: localContrastStretch(getR288(), s288.width, s288.height),
+            width: s288.width,
+            height: s288.height,
+          }),
+        },
+        {
+          name: 'rot90cw',
+          buildView: () => {
+            const rot = rotate90Rgba(getR256(), s256.width, s256.height, 'cw');
+            return { ...rot, rot: 'cw' };
+          },
+        },
+        {
+          name: 'rot90ccw',
+          buildView: () => {
+            const rot = rotate90Rgba(getR256(), s256.width, s256.height, 'ccw');
+            return { ...rot, rot: 'ccw' };
+          },
+        },
+      ];
+
+      for (const spec of tierBSpecs) {
+        if (spec.enabled === false) continue;
+        if (isTitleSatisfied() && isCreatorSatisfied()) break;
+
+        const tokensBeforePass = new Set<string>([...matchedTitleSet, ...matchedCreatorSet]);
+        const view = spec.buildView();
+        const tensor = rgbaToPaddleBgrChw(view.rgba, view.width, view.height);
+        const prob = await runDbNet(tensor, view.height, view.width);
+        if (!prob || prob.length < view.width * view.height) continue;
+
+        const boxes = extractProbBoxes(prob, view.width, view.height, false);
+        for (const vb of boxes) {
+          let mMinX: number;
+          let mMaxX: number;
+          let mMinY: number;
+          let mMaxY: number;
+          let isVert = false;
+
+          if (view.rot === 'cw') {
+            isVert = true;
+            const sx = maskW / view.height;
+            const sy = maskH / view.width;
+            mMinX = Math.floor(vb.minY * sx);
+            mMaxX = Math.ceil((vb.maxY + 1) * sx) - 1;
+            mMinY = Math.floor((view.width - 1 - vb.maxX) * sy);
+            mMaxY = Math.ceil((view.width - vb.minX) * sy) - 1;
+          } else if (view.rot === 'ccw') {
+            isVert = true;
+            const sx = maskW / view.height;
+            const sy = maskH / view.width;
+            mMinX = Math.floor((view.height - 1 - vb.maxY) * sx);
+            mMaxX = Math.ceil((view.height - vb.minY) * sx) - 1;
+            mMinY = Math.floor(vb.minX * sy);
+            mMaxY = Math.ceil((vb.maxX + 1) * sy) - 1;
+          } else {
+            const sx = maskW / view.width;
+            const sy = maskH / view.height;
+            mMinX = Math.floor(vb.minX * sx);
+            mMaxX = Math.ceil((vb.maxX + 1) * sx) - 1;
+            mMinY = Math.floor(vb.minY * sy);
+            mMaxY = Math.ceil((vb.maxY + 1) * sy) - 1;
+          }
+
+          const mapped = {
+            minX: clamp(mMinX, 0, maskW - 1),
+            maxX: clamp(mMaxX, 0, maskW - 1),
+            minY: clamp(mMinY, 0, maskH - 1),
+            maxY: clamp(mMaxY, 0, maskH - 1),
+          };
+
+          // Skip candidate boxes only when an existing confirmed match already covers >= 75% of this box
+          const alreadyCovered = allCandidates.some(
+            (ex) => ex.match.kind === 'match' && computeBoxCoverageOfNew(ex, mapped) >= 0.75
+          );
+          if (alreadyCovered) continue;
+
+          // Skip re-evaluating regions that fine Tier A already cleanly read as high-confidence non-target English
+          const overlapsCleanTierANonTarget = allCandidates.some(
+            (ex) =>
+              ex.sourcePass === 'tierA-fine' &&
+              ex.recConf >= 0.85 &&
+              ex.match.kind === 'non-target' &&
+              !isVert &&
+              !ex.isVertical &&
+              computeBoxCoverageOfNew(ex, mapped) >= 0.78
+          );
+          if (overlapsCleanTierANonTarget) continue;
+
+          // Reject composite blobs from coarse/enhanced views that touch a clean fine non-target
+          const wouldTouchFineNonTarget = allCandidates.some(
+            (nt) =>
+              nt.sourcePass === 'tierA-fine' &&
+              nt.match.kind === 'non-target' &&
+              nt.recConf >= 0.8 &&
+              computeBoxCoverageOfNew(mapped, nt) >= 0.15
+          );
+          if (wouldTouchFineNonTarget) continue;
+
+          const scaledArea = Math.round(
+            vb.area * ((maskW * maskH) / Math.max(1, view.width * view.height))
+          );
+          const cand = makeCandidateBox(
+            mapped.minX,
+            mapped.maxX,
+            mapped.minY,
+            mapped.maxY,
+            scaledArea,
+            vb.meanP,
+            vb.maxP,
+            isVert || mapped.maxY - mapped.minY > (mapped.maxX - mapped.minX) * 1.6,
+            spec.name,
+            maskW,
+            maskH
+          );
+
+          await evaluateCandidateWithView(
+            cand,
+            view.rgba,
+            view.width,
+            view.height,
+            vb.minX,
+            vb.maxX,
+            vb.minY,
+            vb.maxY
+          );
+          // Discard duplicate boxes that only re-match already-covered tokens without expanding coverage
+          if (cand.match.kind === 'match') {
+            const addsNewToken = cand.match.matchedTokens.some((tok) => !tokensBeforePass.has(tok));
+            const alreadyCoveredByEarlier = allCandidates.some(
+              (prev) =>
+                prev !== cand &&
+                prev.match.kind === 'match' &&
+                computeBoxCoverageOfNew(prev, cand) >= 0.55
+            );
+            if (!addsNewToken && alreadyCoveredByEarlier) {
+              cand.match = { kind: 'non-target', matchedRole: null, matchedTokens: [] };
+            }
+          }
+        }
+      }
+    }
+
+    // Also evaluate heuristic glyph blocks through the recognizer ONLY if title or creator is still missing
+    if (!isTitleSatisfied() || !isCreatorSatisfied()) {
+      const heuristicBoxes = detectHeuristicGlyphBoxes(rgba, srcW, srcH, maskW, maskH);
+      for (const hBox of heuristicBoxes) {
+        const alreadyCovered = allCandidates.some(
+          (ex) =>
+            (ex.match.kind === 'match' || ex.match.kind === 'non-target') &&
+            computeBoxCoverageOfNew(ex, hBox) >= 0.75
+        );
+        if (alreadyCovered) continue;
+
+        const cand = makeCandidateBox(
+          hBox.minX,
+          hBox.maxX,
+          hBox.minY,
+          hBox.maxY,
+          (hBox.maxX - hBox.minX + 1) * (hBox.maxY - hBox.minY + 1),
+          hBox.highConfidenceBlock ? 0.72 : 0.45,
+          0.75,
+          hBox.maxY - hBox.minY > (hBox.maxX - hBox.minX) * 1.6,
+          'heuristic',
+          maskW,
+          maskH
+        );
+        await evaluateCandidateWithView(
+          cand,
+          fineRgba,
+          maskW,
+          maskH,
+          cand.minX,
+          cand.maxX,
+          cand.minY,
+          cand.maxY
+        );
+      }
+    }
+
+    // Decide final kept boxes: strictly matched targets + spatial promotions
+    const isCompositeSwallowingNonTarget = (c: CandidateBox): boolean => {
+      if (c.sourcePass === 'tierA-fine') return false;
+      return allCandidates.some(
+        (nt) =>
+          nt.sourcePass === 'tierA-fine' &&
+          nt.match.kind === 'non-target' &&
+          nt.recConf >= 0.8 &&
+          computeBoxCoverageOfNew(c, nt) >= 0.15
+      );
+    };
+
+    const keptSet = new Set<CandidateBox>();
+    for (const c of allCandidates) {
+      if (c.match.kind === 'match' && !isCompositeSwallowingNonTarget(c)) {
+        keptSet.add(c);
+      }
+    }
+
+    const matchedList = Array.from(keptSet);
+
+    // Promote title stopwords ("OF", "THE", "BY") spatially adjacent to a matched box
+    for (const c of allCandidates) {
+      if (keptSet.has(c) || c.match.kind !== 'stopword-only') continue;
+      const isNearMatch = matchedList.some((m) => {
+        const xOv = Math.min(m.maxX, c.maxX) - Math.max(m.minX, c.minX) + 1;
+        const yOv = Math.min(m.maxY, c.maxY) - Math.max(m.minY, c.minY) + 1;
+        const gapY = Math.max(c.minY - m.maxY, m.minY - c.maxY, 0);
+        const gapX = Math.max(c.minX - m.maxX, m.minX - c.maxX, 0);
+        const maxH = Math.max(m.bh, c.bh);
+        const minH = Math.min(m.bh, c.bh);
+        const compatibleScale = minH / maxH >= 0.25;
+        return (
+          compatibleScale &&
+          ((xOv > -maxH && gapY <= 2.2 * maxH) || (yOv > 0 && gapX <= 2.2 * maxH))
+        );
+      });
+      if (isNearMatch) {
+        keptSet.add(c);
+      }
+    }
+
+    // Promote tiny unreadable fragments immediately collinear on the same baseline as a matched box
+    for (const c of allCandidates) {
+      if (keptSet.has(c) || c.match.kind !== 'unreadable') continue;
+      if (c.isVertical && c.sourcePass.startsWith('rot90')) continue;
+      const cleanLen = c.recText.replace(/[^a-z0-9]/gi, '').length;
+      if (cleanLen === 0) continue;
+      if (cleanLen > 2 && c.recConf >= 0.45) continue;
+
+      const isCollinear = matchedList.some((m) => {
+        const maxH = Math.max(m.bh, c.bh);
+        const minH = Math.min(m.bh, c.bh);
+        if (minH / maxH < 0.45) return false;
+        const yOv = Math.min(m.maxY, c.maxY) - Math.max(m.minY, c.minY) + 1;
+        const gapX = Math.max(c.minX - m.maxX, m.minX - c.maxX, 0);
+        return yOv >= 0.45 * minH && gapX <= 1.2 * maxH;
+      });
+      if (isCollinear) {
+        keptSet.add(c);
+      }
+    }
+
+    // Conservative safety net ONLY when zero target text matched anywhere on the cover
+    if (keptSet.size === 0) {
+      const fallbackCandidates = allCandidates
+        .filter((c) => {
+          if (keptSet.has(c) || c.match.kind !== 'unreadable') return false;
+          const longSide = Math.max(c.bw, c.bh);
+          const shortSide = Math.max(1, Math.min(c.bw, c.bh));
+          return (
+            c.meanP >= 0.82 &&
+            c.maxP >= 0.96 &&
+            longSide >= shortSide * 2.2 &&
+            c.area >= 140
+          );
+        })
+        .sort((a, b) => b.area * b.meanP - a.area * a.meanP);
+
+      for (const fb of fallbackCandidates.slice(0, 2)) {
+        const overlapsNonTarget = allCandidates.some(
+          (nt) =>
+            nt.match.kind === 'non-target' &&
+            (computeBoxCoverageOfNew(nt, fb) >= 0.4 || computeBoxCoverageOfNew(fb, nt) >= 0.4)
+        );
+        if (!overlapsNonTarget) {
+          keptSet.add(fb);
+        }
+      }
+    }
+
+    const finalKept = Array.from(keptSet);
+    if ((globalThis as { __COVER_DEBUG?: boolean }).__COVER_DEBUG) {
+      for (const c of finalKept) {
+        console.log('KEPT', c.sourcePass, [c.minX, c.minY, c.maxX, c.maxY], JSON.stringify(c.recText), c.match.kind);
+      }
+    }
+    const finalNonTargets = allCandidates.filter((c) => c.match.kind === 'non-target');
+    paintFinalSurgicalMask(dilatedMask, maskW, maskH, finalKept, finalNonTargets);
+
+    for (const c of allCandidates) {
+      if (keptSet.has(c)) {
+        if (c.recText) matchedTexts.push(c.recText);
+      } else if (c.recText && (c.match.kind === 'non-target' || c.recConf >= 0.55)) {
+        rejectedTexts.push(c.recText);
+      }
+    }
+
+    const { regionCount, maskedPixels } = countMaskRegions(dilatedMask, maskW, maskH);
+    return {
+      mode: 'selective',
+      maskWidth: maskW,
+      maskHeight: maskH,
+      mask: dilatedMask,
+      regionCount,
+      maskedAreaRatio: maskedPixels / Math.max(1, maskW * maskH),
+      usedNeuralDetector: true,
+      usedTextRecognizer,
+      matchedTexts: Array.from(new Set(matchedTexts)),
+      rejectedTexts: Array.from(new Set(rejectedTexts)),
+    };
+  }
+
+  // Fallback non-neural heuristic path
+  const heuristicBoxes = detectHeuristicGlyphBoxes(rgba, srcW, srcH, maskW, maskH);
+  for (const box of heuristicBoxes) {
+    paintRoundedRect(dilatedMask, maskW, maskH, box.minX, box.maxX, box.minY, box.maxY, box.pad, box.pad);
+  }
+
+  const { regionCount, maskedPixels } = countMaskRegions(dilatedMask, maskW, maskH);
+  if (regionCount === 0) {
     return {
       mode: 'fallback-full',
       maskWidth: maskW,
@@ -1017,6 +2338,6 @@ export async function detectCoverTextMaskCore(
     mask: dilatedMask,
     regionCount,
     maskedAreaRatio: maskedPixels / Math.max(1, maskW * maskH),
-    usedNeuralDetector,
+    usedNeuralDetector: false,
   };
 }

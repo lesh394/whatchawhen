@@ -1,5 +1,6 @@
 import React, { useEffect, useRef, useState } from 'react';
 import {
+  type CoverTargetText,
   getCachedCoverTextMask,
   renderScannedCoverToCanvas,
   scanCoverFromImageElement,
@@ -8,6 +9,10 @@ import {
 interface PixelCoverProps {
   imageUrl: string;
   altText: string;
+  targetTitle?: string;
+  targetCreator?: string;
+  altTitles?: string[];
+  altCreators?: string[];
   className?: string;
   pixelWidth?: number; // target horizontal pixel resolution for fallback mode
   placeholderIcon?: string;
@@ -17,6 +22,10 @@ interface PixelCoverProps {
 const PixelCoverInner: React.FC<PixelCoverProps> = ({
   imageUrl,
   altText,
+  targetTitle,
+  targetCreator,
+  altTitles,
+  altCreators,
   className = '',
   pixelWidth = 34,
   placeholderIcon = '📖',
@@ -36,6 +45,16 @@ const PixelCoverInner: React.FC<PixelCoverProps> = ({
     const img = new Image();
     img.crossOrigin = 'anonymous';
 
+    const target: CoverTargetText | undefined =
+      targetTitle || targetCreator
+        ? {
+            title: targetTitle || altText,
+            creator: targetCreator || '',
+            ...(altTitles ? { altTitles } : {}),
+            ...(altCreators ? { altCreators } : {}),
+          }
+        : undefined;
+
     img.onload = () => {
       if (controller.signal.aborted) return;
 
@@ -47,13 +66,13 @@ const PixelCoverInner: React.FC<PixelCoverProps> = ({
         setRenderMode(mode);
       };
 
-      const cached = getCachedCoverTextMask(imageUrl);
+      const cached = getCachedCoverTextMask(imageUrl, target);
       if (cached) {
         finishDraw(cached);
         return;
       }
 
-      void scanCoverFromImageElement(img, imageUrl, 'high').then(
+      void scanCoverFromImageElement(img, imageUrl, 'high', target).then(
         (scanResult) => finishDraw(scanResult),
         () => {
           if (!controller.signal.aborted) {
@@ -74,7 +93,7 @@ const PixelCoverInner: React.FC<PixelCoverProps> = ({
     return () => {
       controller.abort();
     };
-  }, [imageUrl, pixelWidth]);
+  }, [imageUrl, pixelWidth, altText, targetTitle, targetCreator, altTitles, altCreators]);
 
   const isCanvasDrawn = renderMode !== null && !hasError;
 
@@ -118,5 +137,8 @@ const PixelCoverInner: React.FC<PixelCoverProps> = ({
 };
 
 export const PixelCover: React.FC<PixelCoverProps> = (props) => (
-  <PixelCoverInner key={`${props.imageUrl}::${props.pixelWidth ?? 34}`} {...props} />
+  <PixelCoverInner
+    key={`${props.imageUrl}::${props.targetTitle || ''}::${props.targetCreator || ''}::${props.pixelWidth ?? 34}`}
+    {...props}
+  />
 );

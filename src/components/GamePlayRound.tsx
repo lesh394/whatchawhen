@@ -316,6 +316,10 @@ export const GamePlayRound: React.FC<GamePlayRoundProps> = ({
                 <PixelCover
                   imageUrl={item.image}
                   altText={item.title}
+                  targetTitle={item.title}
+                  targetCreator={item.creator}
+                  altTitles={item.altTitles}
+                  altCreators={item.altCreators}
                   pixelWidth={34}
                   placeholderIcon="🎵"
                   placeholderBgClass="bg-[#180b24]"
@@ -330,6 +334,10 @@ export const GamePlayRound: React.FC<GamePlayRoundProps> = ({
                 <PixelCover
                   imageUrl={item.image}
                   altText={item.title}
+                  targetTitle={item.title}
+                  targetCreator={item.creator}
+                  altTitles={item.altTitles}
+                  altCreators={item.altCreators}
                   pixelWidth={34}
                 />
                 <BookCoverMask isRevealed={false} />
