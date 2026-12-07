@@ -15,8 +15,7 @@ import {
   recordSeenWork,
   toCanonicalWorkKey,
 } from './services/liveWikipediaEngine';
-import { getAllKnownItems } from './services/infinitePool';
-import { toEasyOptionKey } from './services/choices';
+import { toEasyOptionKey, usesTitleChoices } from './services/choices';
 import { evaluateRound } from './services/scoring';
 import { fetchWikiSummary } from './services/wikipedia';
 import { sounds } from './services/sound';
@@ -162,12 +161,12 @@ export function App() {
     }
   });
 
-  // Prewarm Wikipedia live queues + distractor pools sequentially, prioritizing active category
+  // Prewarm Wikipedia live queues + distractor pools sequentially, prioritizing active category & difficulty
   useEffect(() => {
     if (gamePhase === 'home') {
-      prewarmLiveQueues(category);
+      prewarmLiveQueues(category, difficulty, gameMode);
     }
-  }, [category, gamePhase]);
+  }, [category, difficulty, gameMode, gamePhase]);
 
   // Pre-scan the upcoming multiplayer round's book/music cover in the background while playing
   useEffect(() => {
@@ -185,10 +184,9 @@ export function App() {
   const totalRounds = gameMode === 'classic' ? 5 : 999;
   const currentScore = results.reduce((sum, r) => sum + r.totalPoints, 0);
   const theme = CATEGORY_THEMES[category];
-  const knownItems = useMemo(() => getAllKnownItems(), []);
   const currentRoundItem = roundItems[roundIndex];
 
-  // Snapshot live pool distractors per round item so Easy options stay stable mid-round
+  // Snapshot live pool distractors per round item so Easy & Normal options stay stable mid-round
   // while originating purely from unused random live Wikipedia works (never round Questions)
   const easyLivePool = useMemo(() => {
     if (activeChallenge) return [];
@@ -210,12 +208,6 @@ export function App() {
     () => roundItems.slice(0, roundIndex),
     [roundItems, roundIndex]
   );
-
-  const autocompleteItems = useMemo(() => {
-    const liveBank = getLivePoolDistractors(category);
-    return [...liveBank, ...roundItems, ...knownItems];
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [currentRoundItem?.id, category, knownItems, roundItems.length]);
 
   const savedRoomSnapshot = useMemo(() => {
     if (!challengeModal.isOpen || challengeModal.mode !== 'join') return null;
@@ -243,7 +235,8 @@ export function App() {
     try {
       const { manifest, distractors, hydratedItems } = await buildMultiplayerLiveRoomPool(
         targetCat,
-        targetMode
+        targetMode,
+        targetDiff
       );
       if (roomGenSeqRef.current !== seq) return;
 
@@ -336,8 +329,11 @@ export function App() {
       } else {
         const usedDistKeys = new Set(Object.keys(easyUsedCountsRef.current));
         firstItem = await getNextLiveRoundItem(activeCat, seenItemIdsRef.current, {
-          minUnusedDistractors: difficulty === 'easy' ? 10 : 0,
+          minUnusedDistractors: usesTitleChoices(difficulty) ? 10 : 0,
           usedDistractorKeys: usedDistKeys,
+          difficulty,
+          gameMode,
+          roundIndex: 0,
         });
       }
       trackPlayedItem(firstItem);
@@ -458,8 +454,8 @@ export function App() {
     // Update streak multiplier for the next round
     setStreakMultiplier(evaluated.newStreak);
 
-    // Record Easy options shown this round so Solo distractors never repeat or leak into future Questions
-    if (difficulty === 'easy') {
+    // Record Easy/Normal 4-title options shown this round so Solo distractors never repeat or leak into future Questions
+    if (usesTitleChoices(difficulty)) {
       const nextCounts = { ...easyUsedCountsRef.current };
       const targetKey = toEasyOptionKey(currentItem.title, currentItem.creator);
       nextCounts[targetKey] = (nextCounts[targetKey] || 0) + 1;
@@ -564,8 +560,11 @@ export function App() {
           } else {
             const usedDistKeys = new Set(Object.keys(easyUsedCountsRef.current));
             const nextItem = await getNextLiveRoundItem(category, seenItemIdsRef.current, {
-              minUnusedDistractors: difficulty === 'easy' ? 10 : 0,
+              minUnusedDistractors: usesTitleChoices(difficulty) ? 10 : 0,
               usedDistractorKeys: usedDistKeys,
+              difficulty,
+              gameMode,
+              roundIndex: nextIndex,
             });
             trackPlayedItem(nextItem);
             await scanCoverForItem(nextItem, 'high');
@@ -650,7 +649,6 @@ export function App() {
             hintTokens={hintTokens}
             onUseHint={handleUseHint}
             onSubmitGuess={handleSubmitGuess}
-            allItems={autocompleteItems}
             easyLivePool={easyLivePool}
             easyUsedCounts={easyUsedCounts}
             soloExcludeOptionKeys={soloExcludeOptionKeys}

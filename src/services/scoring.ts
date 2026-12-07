@@ -180,18 +180,19 @@ export function evaluateRound(
   let creatorMatch = checkMatch(guess.rawGuess, item.creator, item.altCreators);
   let titleMatch = checkMatch(guess.rawGuess, item.title, item.altTitles);
 
-  // If Easy Mode selected card matches item
+  // If Easy/Normal Mode selected 4-option title card matches item
   if (guess.isEasyChoice) {
     const normGuess = normalizeString(guess.rawGuess);
+    const normLabel = normalizeString(`${item.title} - ${item.creator}`);
     const normTitle = normalizeString(item.title);
     const normCreator = normalizeString(item.creator);
+    const exactPair =
+      Boolean(normGuess) &&
+      (normGuess === normLabel ||
+        (containsWholeTarget(normGuess, normTitle) &&
+          containsWholeTarget(normGuess, normCreator)));
 
-    if (
-      normGuess &&
-      (containsWholeTarget(normGuess, normTitle) ||
-        containsWholeTarget(normGuess, normCreator) ||
-        normGuess.includes(normTitle))
-    ) {
+    if (exactPair) {
       creatorMatch = 'exact';
       titleMatch = 'exact';
     } else {

@@ -257,7 +257,8 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({
                   description: 'Pick from 4 multiple-choice answers instead of typing from scratch.',
                   rules: [
                     'Choose the year and work from 4 options.',
-                    'Super forgiving if your year guess is a bit off.'
+                    'Super forgiving if your year guess is a bit off.',
+                    'Starts with the most iconic works and ramps harder each round.'
                   ]
                 })}
                 className="absolute top-1 right-1 p-1 sm:p-0.5 bg-black/40 hover:bg-black/70 rounded-full text-emerald-300 z-10"
@@ -286,11 +287,12 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({
                 onClick={(e) => openInfo(e, {
                   title: 'Normal Mode',
                   icon: '🌾',
-                  subtitle: 'Standard Challenge',
-                  description: 'How the game is meant to be played — no choices, just your memory plus a lifeline.',
+                  subtitle: '4 Titles + Slider',
+                  description: 'Pick the work from 4 options, then nail the exact year on the slider — with 1 lifeline.',
                   rules: [
-                    'Slide or type the year, then search/type the title and creator.',
-                    'Year guesses are scored tighter than Easy.',
+                    'Pick the title & creator from 4 choices.',
+                    'Slide or type the release year — tighter scoring than Easy.',
+                    'Every level starts with well-known picks and gets harder each round.',
                     '1 free hint per run — need more? Watch a quick goofy ad.'
                   ]
                 })}
@@ -300,7 +302,7 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({
                 <Info className="w-3 h-3 sm:w-2.5 sm:h-2.5" />
               </button>
               <div className="font-pixel-title text-[9px] sm:text-[10px] whitespace-nowrap">🌾 NORMAL</div>
-              <div className="text-[8px] font-pixel-ui opacity-75 leading-tight mt-0.5">Type It • 1 Hint</div>
+              <div className="text-[8px] font-pixel-ui opacity-75 leading-tight mt-0.5">4 Titles • Slider</div>
             </div>
 
             {/* HARD */}
@@ -325,7 +327,7 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({
                   rules: [
                     'Your year has to be really close or you get nothing.',
                     'No partial credit for half-remembered names.',
-                    'Zero hints and no autocomplete in any category.'
+                    'Zero hints, no choices, and harder picks each round.'
                   ]
                 })}
                 className="absolute top-1 right-1 p-1 sm:p-0.5 bg-black/40 hover:bg-black/70 rounded-full text-rose-300 z-10"

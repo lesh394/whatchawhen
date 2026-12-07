@@ -1,4 +1,4 @@
-import React, { useState, useEffect, useRef, useMemo } from 'react';
+import React, { useState, useMemo } from 'react';
 import { Category, CulturalItem, RoundGuess, Difficulty, GameMode } from '../types';
 import { CATEGORY_THEMES } from '../config/themes';
 import { 
@@ -8,16 +8,10 @@ import {
 import { sounds } from '../services/sound';
 import { MultiplayerChallenge, buildChallengeUrl, copyToClipboard } from '../services/multiplayer';
 import {
-  getLocalSuggestions,
-  searchWikipediaTitles,
-  getActiveSuggestionSegment,
-  hasEnoughQueryForSuggestions,
-  AutocompleteOption,
-} from '../services/wikipedia';
-import {
   generateEasyOptions,
   generateMultiplayerEasyOptionsForRound,
   generateQuirkyHint,
+  usesTitleChoices,
   EasyDistractorSource,
   toEasyOptionKey,
 } from '../services/choices';
@@ -34,7 +28,6 @@ interface GamePlayRoundProps {
   hintTokens: number;
   onUseHint: () => void;
   onSubmitGuess: (guess: RoundGuess) => void;
-  allItems: CulturalItem[];
   easyLivePool?: EasyDistractorSource[];
   easyUsedCounts?: Readonly<Record<string, number>>;
   soloExcludeOptionKeys?: ReadonlySet<string>;
@@ -53,7 +46,6 @@ export const GamePlayRound: React.FC<GamePlayRoundProps> = ({
   hintTokens,
   onUseHint,
   onSubmitGuess,
-  allItems,
   easyLivePool,
   easyUsedCounts,
   soloExcludeOptionKeys,
@@ -66,10 +58,12 @@ export const GamePlayRound: React.FC<GamePlayRoundProps> = ({
   const theme = CATEGORY_THEMES[item.category];
   const [minYear, maxYear] = theme.yearRange;
   const defaultYear = item.category === 'music' ? 1980 : item.category === 'books' ? 1920 : 1800;
+  const hasTitleChoices = usesTitleChoices(difficulty);
+  const hasYearChoices = difficulty === 'easy';
 
-  // Easy mode choices computed once per round item & difficulty (never resets mid-round!)
+  // Easy & Normal title choices computed once per round item & difficulty (never resets mid-round!)
   const easyOptions = useMemo(() => {
-    if (difficulty !== 'easy') return null;
+    if (!hasTitleChoices) return null;
     if (challenge && typeof roundIndex === 'number') {
       return generateMultiplayerEasyOptionsForRound(
         item,
@@ -87,7 +81,7 @@ export const GamePlayRound: React.FC<GamePlayRoundProps> = ({
     });
   }, [
     item,
-    difficulty,
+    hasTitleChoices,
     easyLivePool,
     easyUsedCounts,
     soloExcludeOptionKeys,
@@ -98,7 +92,7 @@ export const GamePlayRound: React.FC<GamePlayRoundProps> = ({
     priorRoundItems,
   ]);
 
-  const initialYear = difficulty === 'easy' && easyOptions ? easyOptions.years[0] : defaultYear;
+  const initialYear = hasYearChoices && easyOptions ? easyOptions.years[0] : defaultYear;
 
   // Selected State
   const [selectedYear, setSelectedYear] = useState<number>(initialYear);
@@ -110,79 +104,8 @@ export const GamePlayRound: React.FC<GamePlayRoundProps> = ({
   const [hasUsedHintInRound, setHasUsedHintInRound] = useState<boolean>(false);
   const [isAdModalOpen, setIsAdModalOpen] = useState<boolean>(false);
   const [isZoomOpen, setIsZoomOpen] = useState<boolean>(false);
-  const [isDropdownOpen, setIsDropdownOpen] = useState<boolean>(false);
   const [copiedChallengeLink, setCopiedChallengeLink] = useState<boolean>(false);
-  const [wikiMatchState, setWikiMatchState] = useState<{
-    query: string;
-    options: AutocompleteOption[];
-  }>({ query: '', options: [] });
   const [isSubmitting, setIsSubmitting] = useState<boolean>(false);
-
-  const searchContainerRef = useRef<HTMLDivElement>(null);
-  const suppressAutoOpenRef = useRef<boolean>(false);
-  const suggestionCategory = gameCategory ?? item.category;
-  const suggestionSegment = useMemo(
-    () => getActiveSuggestionSegment(typedGuess).segment,
-    [typedGuess]
-  );
-  const queryCanSuggest = useMemo(
-    () => difficulty === 'normal' && hasEnoughQueryForSuggestions(suggestionSegment),
-    [difficulty, suggestionSegment]
-  );
-
-  const localSuggestions = useMemo(() => {
-    if (!queryCanSuggest) return [];
-    return getLocalSuggestions(suggestionCategory, suggestionSegment, allItems);
-  }, [queryCanSuggest, suggestionCategory, suggestionSegment, allItems]);
-
-  const suggestions = useMemo(() => {
-    if (!queryCanSuggest) return [];
-    const normalizedSeg = suggestionSegment.trim().toLowerCase();
-    const activeWiki =
-      wikiMatchState.query === normalizedSeg ? wikiMatchState.options : [];
-    const dedupedWiki = activeWiki.filter(
-      w => !localSuggestions.some(lm => lm.label.toLowerCase() === w.label.toLowerCase())
-    );
-    return [...localSuggestions.slice(0, 4), ...dedupedWiki].slice(0, 7);
-  }, [queryCanSuggest, suggestionSegment, wikiMatchState, localSuggestions]);
-
-  // Debounced Wikipedia OpenSearch fetch (only when typed query satisfies anti-spoiler threshold)
-  useEffect(() => {
-    if (!queryCanSuggest) return;
-
-    const normalizedSeg = suggestionSegment.trim().toLowerCase();
-    const controller = new AbortController();
-    const wikiTimer = setTimeout(() => {
-      searchWikipediaTitles(suggestionSegment, 4, controller.signal).then(wikiTitles => {
-        if (controller.signal.aborted) return;
-        const wikiOptions: AutocompleteOption[] = wikiTitles.map(t => ({
-          label: t,
-          secondary: 'Wiki Match',
-          type: 'wiki' as const,
-        }));
-        setWikiMatchState({ query: normalizedSeg, options: wikiOptions });
-        if (!suppressAutoOpenRef.current && wikiOptions.length > 0) {
-          setIsDropdownOpen(true);
-        }
-      });
-    }, 180);
-
-    return () => {
-      controller.abort();
-      clearTimeout(wikiTimer);
-    };
-  }, [queryCanSuggest, suggestionSegment]);
-
-  // Close dropdown on click or tap outside
-  useEffect(() => {
-    const handlePointerOutside = (e: PointerEvent) => {
-      if (searchContainerRef.current && !searchContainerRef.current.contains(e.target as Node)) {
-        setIsDropdownOpen(false);
-      }
-    };
-    document.addEventListener('pointerdown', handlePointerOutside);
-    return () => document.removeEventListener('pointerdown', handlePointerOutside);
-  }, []);
 
   const adjustYear = (delta: number) => {
     sounds.playTick();
@@ -224,7 +147,7 @@ export const GamePlayRound: React.FC<GamePlayRoundProps> = ({
 
   const parsedTypedPreview = parseInt(yearInputText, 10);
   const displaySubmitYear =
-    difficulty !== 'easy' &&
+    !hasYearChoices &&
     !Number.isNaN(parsedTypedPreview) &&
     yearInputText.length === 4
       ? Math.max(minYear, Math.min(maxYear, parsedTypedPreview))
@@ -250,7 +173,7 @@ export const GamePlayRound: React.FC<GamePlayRoundProps> = ({
 
   const quirkyHints = generateQuirkyHint(item);
   const selectedEasyOption =
-    difficulty === 'easy' && easyOptions
+    hasTitleChoices && easyOptions
       ? easyOptions.identifications.find(o => o.label === selectedEasyId) || null
       : null;
 
@@ -259,10 +182,10 @@ export const GamePlayRound: React.FC<GamePlayRoundProps> = ({
     setIsSubmitting(true);
     sounds.playClick();
 
-    const finalYear = difficulty === 'easy' ? selectedYear : commitTypedYear();
-    const finalGuessText = difficulty === 'easy' ? selectedEasyId : typedGuess.trim();
+    const finalYear = hasYearChoices ? selectedYear : commitTypedYear();
+    const finalGuessText = hasTitleChoices ? selectedEasyId : typedGuess.trim();
     const distractorChoices =
-      difficulty === 'easy' && easyOptions
+      hasTitleChoices && easyOptions
         ? easyOptions.identifications.filter(o => !o.isCorrect)
         : [];
     const shownDistractorKeys =
@@ -285,7 +208,7 @@ export const GamePlayRound: React.FC<GamePlayRoundProps> = ({
       yearGuess: finalYear,
       rawGuess: finalGuessText,
       hintsUsed: hasUsedHintInRound ? 1 : 0,
-      isEasyChoice: difficulty === 'easy',
+      isEasyChoice: hasTitleChoices,
       shownDistractorKeys,
       shownDistractors,
     });
@@ -453,7 +376,7 @@ export const GamePlayRound: React.FC<GamePlayRoundProps> = ({
             </div>
 
             {/* Easy mode 4 year buttons */}
-            {difficulty === 'easy' && easyOptions ? (
+            {hasYearChoices && easyOptions ? (
               <div className="grid grid-cols-4 gap-1.5 my-1">
                 {easyOptions.years.map(yr => (
                   <button
@@ -550,13 +473,13 @@ export const GamePlayRound: React.FC<GamePlayRoundProps> = ({
           </div>
 
           {/* 2. TITLE / ARTIST GUESS */}
-          <div className="pixel-wood-frame rounded p-3 sm:p-3.5 shadow" ref={searchContainerRef}>
+          <div className="pixel-wood-frame rounded p-3 sm:p-3.5 shadow">
             <div className="font-pixel-title text-[9px] text-[#ffe599] mb-1.5">
               2. GUESS {theme.creatorLabel.toUpperCase()} / TITLE
             </div>
 
-            {/* Easy mode 4 cards */}
-            {difficulty === 'easy' && easyOptions ? (
+            {/* Easy & Normal modes: 4 title cards */}
+            {hasTitleChoices && easyOptions ? (
               <>
                 <div className="grid grid-cols-1 min-[440px]:grid-cols-2 gap-2 my-1">
                   {easyOptions.identifications.map((opt, i) => (
@@ -619,27 +542,14 @@ export const GamePlayRound: React.FC<GamePlayRoundProps> = ({
                 )}
               </>
             ) : (
-              /* Normal & Hard: Search Input */
+              /* Hard mode: Pure memory text input (no choices, no hints, no autocomplete) */
               <div className="relative">
                 <input
                   type="text"
                   value={typedGuess}
                   autoComplete="off"
-                  onChange={e => {
-                    const nextVal = e.target.value;
-                    suppressAutoOpenRef.current = false;
-                    setTypedGuess(nextVal);
-                    const { segment } = getActiveSuggestionSegment(nextVal);
-                    setIsDropdownOpen(difficulty === 'normal' && hasEnoughQueryForSuggestions(segment));
-                  }}
-                  onFocus={() => {
-                    if (difficulty === 'normal' && suggestions.length > 0) setIsDropdownOpen(true);
-                  }}
-                  placeholder={
-                    difficulty === 'hard'
-                      ? `Type from memory: Title, ${theme.creatorLabel}, or both...`
-                      : `Type Title, ${theme.creatorLabel}, or both...`
-                  }
+                  onChange={e => setTypedGuess(e.target.value)}
+                  placeholder={`Type from memory: Title, ${theme.creatorLabel}, or both...`}
                   className="w-full px-3 py-2.5 sm:py-2 pr-9 rounded bg-[#170a04] border-2 border-[#542813] text-amber-100 placeholder-[#8c603a] font-pixel-body text-base sm:text-xs focus:outline-none focus:border-amber-400"
                 />
 
@@ -647,40 +557,11 @@ export const GamePlayRound: React.FC<GamePlayRoundProps> = ({
                   <button
                     type="button"
                     aria-label="Clear guess text"
-                    onClick={() => {
-                      suppressAutoOpenRef.current = false;
-                      setTypedGuess('');
-                      setIsDropdownOpen(false);
-                    }}
+                    onClick={() => setTypedGuess('')}
                     className="absolute inset-y-0 right-0 px-3 flex items-center text-amber-400 hover:text-white cursor-pointer"
                   >
                     <X className="w-4 h-4 sm:w-3.5 sm:h-3.5" />
                   </button>
-                )}
-
-                {/* Suggestions Dropdown (Normal mode only; disabled completely in Hard mode) */}
-                {difficulty === 'normal' && isDropdownOpen && suggestions.length > 0 && (
-                  <div className="absolute left-0 right-0 mt-1 bg-[#261309] border-2 border-[#542813] rounded shadow-2xl max-h-48 sm:max-h-40 overflow-y-auto overscroll-contain z-30 py-0.5 divide-y divide-[#3d2012]">
-                    {suggestions.map((opt, idx) => (
-                      <button
-                        type="button"
-                        key={idx}
-                        onClick={() => {
-                          sounds.playClick();
-                          const { prefix } = getActiveSuggestionSegment(typedGuess);
-                          suppressAutoOpenRef.current = true;
-                          setTypedGuess(prefix + opt.label);
-                          setIsDropdownOpen(false);
-                        }}
-                        className="w-full text-left px-3 py-2.5 sm:py-1.5 hover:bg-[#3d2012] flex items-center justify-between text-sm sm:text-xs font-pixel-body cursor-pointer"
-                      >
-                        <span className="font-bold text-[#ffe2a0] truncate mr-2">{opt.label}</span>
-                        {opt.secondary && (
-                          <span className="text-[9px] sm:text-[8px] font-pixel-ui text-[#b88c60] shrink-0">{opt.secondary}</span>
-                        )}
-                      </button>
-                    ))}
-                  </div>
                 )}
               </div>
             )}

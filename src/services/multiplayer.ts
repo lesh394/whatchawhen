@@ -442,7 +442,9 @@ export function encodeChallengeToken(challenge: MultiplayerChallenge): string {
   const hasHost = hostTrim.length > 0 && hostTrim !== 'Player 1';
   const manifest = challenge.manifest || [];
   const distractors =
-    challenge.difficulty === 'easy' && challenge.distractors ? challenge.distractors : [];
+    (challenge.difficulty === 'easy' || challenge.difficulty === 'normal') && challenge.distractors
+      ? challenge.distractors
+      : [];
   const hasDistractors = distractors.length > 0;
 
   w.u8((hasHost ? 0x80 : 0) | (hasDistractors ? 0x40 : 0) | (manifest.length & 0x3f));

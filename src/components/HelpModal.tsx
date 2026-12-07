@@ -54,8 +54,9 @@ export const HelpModal: React.FC<HelpModalProps> = ({ isOpen, onClose }) => {
             <div className="leading-relaxed space-y-1">
               <div>• <strong className="text-amber-200">Classic vs Forever:</strong> Play a 5-round run for points, or go endless on 100 HP where misses cost health and clutch guesses heal you.</div>
               <div>• <strong className="text-emerald-300">🌱 Easy:</strong> 4 multiple-choice picks and super forgiving timing.</div>
-              <div>• <strong className="text-amber-300">🌾 Normal:</strong> Type or slide yourself, stricter scoring, plus 1 free hint (or watch a goofy fake ad for another).</div>
+              <div>• <strong className="text-amber-300">🌾 Normal:</strong> 4 choices for the title + year slider, stricter scoring, plus 1 free hint (or watch a goofy fake ad for another).</div>
               <div>• <strong className="text-rose-300">⚔️ Hard:</strong> Pure memory. Tight year window, no hints, and no autocomplete.</div>
+              <div>• <strong className="text-amber-200">📈 Progressive Difficulty:</strong> Every difficulty starts with more recognizable picks (scaled by level) and ramps harder each round.</div>
               <div>• <strong className="text-sky-300">⚔️ Multiplayer:</strong> Create one room link for 2 or more friends — everyone gets the exact same live rounds, covers, choices &amp; hints on one shared leaderboard.</div>
             </div>
           </div>

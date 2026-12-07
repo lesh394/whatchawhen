@@ -1,4 +1,9 @@
 import { CulturalItem } from '../types';
+import {
+  hasNonEnglishTitleMarkers,
+  isForeignBookCoverUrl,
+  isTranslatedWork,
+} from './languageFilters';
 
 export interface BookCoverAnalysis {
   isTitlePage: boolean;
@@ -27,7 +32,7 @@ interface CachedCoverEntry {
   cacheable?: boolean;
 }
 
-const CACHE_STORAGE_KEY = 'whatchawhen_safe_book_covers_v8';
+const CACHE_STORAGE_KEY = 'whatchawhen_safe_book_covers_v9';
 const MAX_CACHE_ENTRIES = 250;
 const ANALYSIS_WIDTH = 120;
 
@@ -694,11 +699,15 @@ export function normalizeWikiSlugForApi(wikiSlug: string): string {
   }
 }
 
+const FOREIGN_WIKI_MEDIA_PATTERN =
+  /(?:french|german|spanish|russian|italian|japanese|portuguese|polish|dutch|swedish|chinese|korean|turkish|arabic|hebrew|czech|hungarian|persian|hindi|ukrainian|greek)\s*(?:edition|cover|version|translation|first|1st|title)|(?:edici[oó]n|[eé]dition|ausgabe|edizione|izdanie)/i;
+
 async function fetchWikiMediaCandidates(
   wikiSlug: string,
   originalUrl: string,
   creator: string,
-  title: string
+  title: string,
+  requireEnglish: boolean = false
 ): Promise<CandidateCover[]> {
   if (!wikiSlug) return [];
   try {
@@ -722,6 +731,9 @@ async function fetchWikiMediaCandidates(
       /manuscript|draft|handwritten|signature|autograph|grave|tomb|statue|monument|plaque|bust|family_tree|character_map|title[-_ ]?page|titlepage|half[-_ ]?title|portal|icon|logo|flag|diagram|timeline|map_of|hotel|farmhouse|house_in|pub_in|graffiti|stage_play|marquee|cinema|medal|award|adaptation|film[-_ ]?poster|movie[-_ ]?poster|film[-_ ]?still|movie[-_ ]?still|christopher_lee|trotsky|stalin|lenin|hitler|churchill|mussolini/i;
     const positivePattern =
       /illustration|illustrated|frontispiece|engraving|etching|woodcut|plate|cover|edition|jacket|painting|scene|watercolor|lithograph|sketch|drawing|artwork/i;
+    const pureIllustrationPattern =
+      /\b(illustration|engraving|etching|woodcut|frontispiece|plate|painting|watercolor|lithograph|sketch|drawing)\b/i;
+    const coverTextRiskPattern = /\b(cover|edition|jacket|first_edition|1st_ed|18\d\d|19\d\d)\b/i;
     const portraitPhotoPattern = /\b(photo|photograph|portrait)\b/i;
 
     const results: { cand: CandidateCover; priority: number }[] = [];
@@ -738,6 +750,7 @@ async function fetchWikiMediaCandidates(
 
       if (/\.(svg|pdf|ogg|ogv|webm|wav|flac)$/i.test(rawTitle)) continue;
       if (rejectPattern.test(combined)) continue;
+      if (FOREIGN_WIKI_MEDIA_PATTERN.test(combined)) continue;
       if (!titleLower.includes('revisited') && /revisited/i.test(combined)) continue;
       if (!titleLower.includes('sequel') && /sequel/i.test(combined)) continue;
       if (!titleLower.includes('prequel') && /prequel/i.test(combined)) continue;
@@ -749,6 +762,14 @@ async function fetchWikiMediaCandidates(
         !isIllustrationText ||
         portraitPhotoPattern.test(combined) ||
         (creatorLast.length > 3 && combined.toLowerCase().includes(`portrait of ${creatorLast}`))
+      ) {
+        continue;
+      }
+
+      if (
+        requireEnglish &&
+        !/\benglish\b/i.test(combined) &&
+        !(pureIllustrationPattern.test(combined) && !coverTextRiskPattern.test(combined))
       ) {
         continue;
       }
@@ -767,6 +788,7 @@ async function fetchWikiMediaCandidates(
       }
 
       if (!chosenSrc || seen.has(chosenSrc)) continue;
+      if (isForeignBookCoverUrl(chosenSrc)) continue;
       const candFile = extractFilenameSlug(chosenSrc);
       if (
         origName &&
@@ -840,10 +862,11 @@ export function isRelevantTitleMatch(candidateTitle: string, targetTitle: string
   return false;
 }
 
-async function fetchOpenLibraryCoverCandidates(
+export async function fetchOpenLibraryCoverCandidates(
   title: string,
   creator: string,
-  altTitles?: string[]
+  altTitles?: string[],
+  requireEnglish: boolean = false
 ): Promise<CandidateCover[]> {
   try {
     const cleanTitle = title.replace(/\s*\([^)]*\)\s*$/g, '').trim();
@@ -925,16 +948,18 @@ async function fetchOpenLibraryCoverCandidates(
     });
 
     const englishFirstIds: number[] = [];
-    const fallbackIds: number[] = [];
     const primaryWorkKey = filteredDocs.find((d: any) => typeof d?.key === 'string')?.key || '';
 
     for (const d of filteredDocs) {
       if (typeof d.cover_i === 'number' && d.cover_i > 0) {
+        const docTitle = String(d.title || '');
         const langs = Array.isArray(d.language) ? d.language : [];
-        if (langs.length === 0 || langs.includes('eng')) {
+        if (
+          (langs.length === 0 || langs.includes('eng')) &&
+          !hasNonEnglishTitleMarkers(docTitle, '', 'books') &&
+          isRelevantTitleMatch(docTitle, cleanTitle, altTitles)
+        ) {
           englishFirstIds.push(d.cover_i);
-        } else {
-          fallbackIds.push(d.cover_i);
         }
       }
     }
@@ -945,7 +970,7 @@ async function fetchOpenLibraryCoverCandidates(
       const controller = new AbortController();
       const timeout = setTimeout(() => controller.abort(), 3200);
       try {
-        const res = await fetch(`https://openlibrary.org${primaryWorkKey}/editions.json?limit=42`, {
+        const res = await fetch(`https://openlibrary.org${primaryWorkKey}/editions.json?limit=60`, {
           signal: controller.signal,
         });
         clearTimeout(timeout);
@@ -960,9 +985,9 @@ async function fetchOpenLibraryCoverCandidates(
       }
     }
 
-    const edEngIds: number[] = [];
+    const edEngExactIds: number[] = [];
+    const edEngOtherIds: number[] = [];
     const edUntaggedIds: number[] = [];
-    const edOtherIds: number[] = [];
 
     for (const e of editionEntries) {
       if (!Array.isArray(e?.covers) || e.covers.length === 0) continue;
@@ -990,17 +1015,22 @@ async function fetchOpenLibraryCoverCandidates(
         : [];
       const isExplicitEng = langs.includes('/languages/eng');
       const hasOtherLang = langs.length > 0 && !isExplicitEng;
+      if (hasOtherLang) continue;
 
       const matchesCleanTitle = !eTitleStr || isRelevantTitleMatch(eTitleStr, cleanTitle, altTitles);
+      const hasNonEnglishEdTitle = Boolean(eTitleStr && hasNonEnglishTitleMarkers(eTitleStr, '', 'books'));
       const looksForeign =
-        !isExplicitEng && !hasForeignHintInTitle && eTitleStr && FOREIGN_EDITION_HINT.test(eTitleStr);
+        !hasForeignHintInTitle && Boolean(eTitleStr && FOREIGN_EDITION_HINT.test(eTitleStr));
+      if (hasNonEnglishEdTitle || looksForeign) continue;
 
       if (isExplicitEng) {
-        edEngIds.push(primaryCover);
-      } else if (langs.length === 0 && matchesCleanTitle && !looksForeign) {
+        if (matchesCleanTitle) {
+          edEngExactIds.push(primaryCover);
+        } else {
+          edEngOtherIds.push(primaryCover);
+        }
+      } else if (langs.length === 0 && matchesCleanTitle) {
         edUntaggedIds.push(primaryCover);
-      } else if (hasOtherLang || looksForeign) {
-        edOtherIds.push(primaryCover);
       }
     }
 
@@ -1016,15 +1046,22 @@ async function fetchOpenLibraryCoverCandidates(
       return out;
     };
 
-    const primaryCount = edEngIds.length + englishFirstIds.length + edUntaggedIds.length;
     const orderedIds = Array.from(
-      new Set([
-        ...spreadPick(edEngIds, 10),
-        ...englishFirstIds,
-        ...spreadPick(edUntaggedIds, 4),
-        ...fallbackIds,
-        ...(primaryCount < 3 ? spreadPick(edOtherIds, 3) : []),
-      ])
+      new Set(
+        requireEnglish
+          ? [
+              ...spreadPick(edEngExactIds, 10),
+              ...spreadPick(edEngOtherIds, 4),
+              ...spreadPick(edUntaggedIds, 4),
+              ...englishFirstIds,
+            ]
+          : [
+              ...spreadPick(edEngExactIds, 8),
+              ...englishFirstIds,
+              ...spreadPick(edEngOtherIds, 3),
+              ...spreadPick(edUntaggedIds, 3),
+            ]
+      )
     ).slice(0, 14);
 
     return orderedIds.map((id) => ({
@@ -1049,37 +1086,40 @@ async function resolveCoverInternal(item: CulturalItem): Promise<CachedCoverEntr
     return { url: origUrl, altApplied: false, ts: Date.now(), cacheable: false };
   }
 
+  const needsEnglishSwap = isTranslatedWork(item) || isForeignBookCoverUrl(origUrl);
+
   // 1. Analyze current cover first
   const origAnalysis = await analyzeBookCover(origUrl, { timeoutMs: 2400 });
   const origFlaggedByUrl = isUrlTitlePage(origUrl);
 
-  // Keep authentic illustrated/photographic book covers directly so the cover text scanner blurs only their text;
-  // swap out bare title pages and pure text-wall jackets.
-  if (origAnalysis && !isTextOnlyBookCover(origAnalysis) && !origFlaggedByUrl) {
+  // Keep authentic English illustrated/photographic book covers directly so the cover text scanner
+  // blurs only their text; always swap out bare title pages, pure text walls, or foreign-edition covers.
+  if (!needsEnglishSwap && origAnalysis && !isTextOnlyBookCover(origAnalysis) && !origFlaggedByUrl) {
     return { url: origUrl, altApplied: false, ts: Date.now(), cacheable: true };
   }
 
-  // 2. Fetch candidate non-spoiler covers / illustrations concurrently
+  // 2. Fetch candidate non-spoiler English covers / illustrations concurrently
   const [wikiCands, olCands] = await Promise.all([
-    fetchWikiMediaCandidates(item.wikiSlug, origUrl, item.creator, item.title),
-    fetchOpenLibraryCoverCandidates(item.title, item.creator, item.altTitles),
+    fetchWikiMediaCandidates(item.wikiSlug, origUrl, item.creator, item.title, needsEnglishSwap),
+    fetchOpenLibraryCoverCandidates(item.title, item.creator, item.altTitles, needsEnglishSwap),
   ]);
 
-  // Prioritize confirmed Wikipedia illustrations interleaved with Open Library editions;
-  // unclassified Wikipedia article photos go at the end as a fallback.
+  // Prioritize verified English OpenLibrary covers first on translated works, otherwise Wiki illustrations first
   const wikiIllustrations = wikiCands.filter((c) => c.isWikiIllustration);
   const wikiOther = wikiCands.filter((c) => !c.isWikiIllustration);
   const candidates: CandidateCover[] = [];
   const seenUrls = new Set<string>([origUrl]);
   const maxLen = Math.max(wikiIllustrations.length, olCands.length);
   for (let i = 0; i < maxLen; i++) {
-    if (wikiIllustrations[i] && !seenUrls.has(wikiIllustrations[i].url)) {
-      seenUrls.add(wikiIllustrations[i].url);
-      candidates.push(wikiIllustrations[i]);
+    const first = needsEnglishSwap ? olCands[i] : wikiIllustrations[i];
+    const second = needsEnglishSwap ? wikiIllustrations[i] : olCands[i];
+    if (first && !seenUrls.has(first.url)) {
+      seenUrls.add(first.url);
+      candidates.push(first);
     }
-    if (olCands[i] && !seenUrls.has(olCands[i].url)) {
-      seenUrls.add(olCands[i].url);
-      candidates.push(olCands[i]);
+    if (second && !seenUrls.has(second.url)) {
+      seenUrls.add(second.url);
+      candidates.push(second);
     }
   }
   for (const w of wikiOther) {
@@ -1139,9 +1179,9 @@ async function resolveCoverInternal(item: CulturalItem): Promise<CachedCoverEntr
     }
   }
 
-  // Prefer non-text-wall illustrated covers first; fall back to any non-title-page cover if replacing a bare title page
+  // Prefer non-text-wall illustrated covers first; fall back to any non-title-page candidate (and always swap if foreign)
   const chosenCandidate = bestRichCandidate || bestNonTitleCandidate;
-  if (chosenCandidate && !chosenCandidate.analysis.isTitlePage) {
+  if (chosenCandidate && (!chosenCandidate.analysis.isTitlePage || needsEnglishSwap)) {
     return {
       url: chosenCandidate.url,
       altApplied: true,

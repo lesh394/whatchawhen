@@ -1,5 +1,10 @@
-import { CulturalItem, EasyRoundOptions } from '../types';
+import { CulturalItem, Difficulty, EasyRoundOptions } from '../types';
 import { createSeededRng, seededShuffle } from './multiplayer';
+import { hasNonEnglishTitleMarkers } from './languageFilters';
+
+export function usesTitleChoices(difficulty: Difficulty): boolean {
+  return difficulty === 'easy' || difficulty === 'normal';
+}
 
 // Large diverse distractor pool to prevent recycled options in Easy Mode
 export const MUSIC_DISTRACTORS = [
@@ -496,6 +501,9 @@ export function generateEasyOptions(
     const tLower = (d.title || '').trim().toLowerCase();
     const cLower = (d.creator || '').trim().toLowerCase();
     if (!tLower || !cLower) return false;
+    if (targetItem.category === 'books' && hasNonEnglishTitleMarkers(d.title, '', 'books')) {
+      return false;
+    }
     if (isSameWorkTitle(tLower)) return false;
     const optKey = toEasyOptionKey(d.title, d.creator);
     if (optKey === targetKey) return false;
