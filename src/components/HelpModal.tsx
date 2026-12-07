@@ -66,7 +66,7 @@ export const HelpModal: React.FC<HelpModalProps> = ({ isOpen, onClose }) => {
               3. COVERS &amp; ART
             </h3>
             <p className="leading-relaxed">
-              Music &amp; Book covers are pixelated with spoiler title text hidden — go off the artwork alone. Paintings stay clear and you can click to zoom right in!
+              Music &amp; Book covers are scanned before display so spoiler text is blurred out while the artwork stays clear. Paintings stay crisp and you can click to zoom right in!
             </p>
           </div>
 

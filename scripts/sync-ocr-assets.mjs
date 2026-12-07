@@ -1,0 +1,59 @@
+import fs from 'node:fs';
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
+
+const __filename = fileURLToPath(import.meta.url);
+const __dirname = path.dirname(__filename);
+const rootDir = path.resolve(__dirname, '..');
+const destDir = path.join(rootDir, 'public', 'ocr');
+
+const MIN_BYTES = 1_000_000;
+const MAX_BYTES = 24 * 1024 * 1024; // Cloudflare Pages enforces a 25 MiB per-file limit
+
+const ASSETS = [
+  {
+    src: path.join(rootDir, 'node_modules', 'onnxruntime-web', 'dist', 'ort-wasm-simd-threaded.wasm'),
+    dest: path.join(destDir, 'ort-wasm-simd-threaded.wasm'),
+    label: 'onnxruntime-web SIMD WASM',
+  },
+  {
+    src: path.join(rootDir, 'node_modules', '@gutenye', 'ocr-models', 'assets', 'ch_PP-OCRv4_det_infer.onnx'),
+    dest: path.join(destDir, 'ch_PP-OCRv4_det_infer.onnx'),
+    label: 'PP-OCRv4 DBNet text detector ONNX',
+  },
+];
+
+fs.mkdirSync(destDir, { recursive: true });
+
+for (const asset of ASSETS) {
+  if (!fs.existsSync(asset.src)) {
+    throw new Error(`Missing required OCR source asset (${asset.label}): ${asset.src}`);
+  }
+  const srcStat = fs.statSync(asset.src);
+  if (srcStat.size <= MIN_BYTES || srcStat.size >= MAX_BYTES) {
+    throw new Error(
+      `Invalid size for ${asset.label} (${srcStat.size} bytes): must be between ${MIN_BYTES} and ${MAX_BYTES} bytes.`
+    );
+  }
+
+  let needsCopy = true;
+  if (fs.existsSync(asset.dest)) {
+    const destStat = fs.statSync(asset.dest);
+    if (destStat.size === srcStat.size) {
+      needsCopy = false;
+    }
+  }
+
+  if (needsCopy) {
+    fs.copyFileSync(asset.src, asset.dest);
+  }
+
+  const finalStat = fs.statSync(asset.dest);
+  if (!fs.existsSync(asset.dest) || finalStat.size <= MIN_BYTES || finalStat.size >= MAX_BYTES) {
+    throw new Error(
+      `Destination OCR asset validation failed (${asset.dest}): ${finalStat.size} bytes.`
+    );
+  }
+}
+
+console.log('OCR static assets synced cleanly to public/ocr/.');

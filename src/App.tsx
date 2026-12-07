@@ -20,6 +20,7 @@ import { toEasyOptionKey } from './services/choices';
 import { evaluateRound } from './services/scoring';
 import { fetchWikiSummary } from './services/wikipedia';
 import { sounds } from './services/sound';
+import { scanCoverForItem, scanCoverTextByUrl } from './services/coverTextScanner';
 import {
   MultiplayerChallenge,
   MultiplayerScoreSummary,
@@ -167,6 +168,19 @@ export function App() {
       prewarmLiveQueues(category);
     }
   }, [category, gamePhase]);
+
+  // Pre-scan the upcoming multiplayer round's book/music cover in the background while playing
+  useEffect(() => {
+    if (gamePhase !== 'playing' || !activeChallenge) return;
+    const nextIdx = roundIndex + 1;
+    const hydratedItem = hydratedManifestRef.current.items[nextIdx];
+    const manifestEntry = activeChallenge.manifest?.[nextIdx];
+    const nextCat = hydratedItem?.category || manifestEntry?.category;
+    const nextImg = hydratedItem?.image || manifestEntry?.image;
+    if (nextImg && (nextCat === 'music' || nextCat === 'books')) {
+      void scanCoverTextByUrl(nextImg, 'low');
+    }
+  }, [gamePhase, roundIndex, activeChallenge]);
 
   const totalRounds = gameMode === 'classic' ? 5 : 999;
   const currentScore = results.reduce((sum, r) => sum + r.totalPoints, 0);
@@ -327,6 +341,7 @@ export function App() {
         });
       }
       trackPlayedItem(firstItem);
+      await scanCoverForItem(firstItem, 'high');
 
       setRoundItems([firstItem]);
       setRoundIndex(0);
@@ -544,6 +559,7 @@ export function App() {
               priorPlayed
             );
             trackPlayedItem(nextItem);
+            await scanCoverForItem(nextItem, 'high');
             setRoundItems(prev => [...prev, nextItem]);
           } else {
             const usedDistKeys = new Set(Object.keys(easyUsedCountsRef.current));
@@ -552,8 +568,20 @@ export function App() {
               usedDistractorKeys: usedDistKeys,
             });
             trackPlayedItem(nextItem);
+            await scanCoverForItem(nextItem, 'high');
             setRoundItems(prev => [...prev, nextItem]);
           }
+        } finally {
+          setIsLoadingLiveItem(false);
+        }
+      } else if (
+        roundItems[nextIndex] &&
+        roundItems[nextIndex].category !== 'art' &&
+        roundItems[nextIndex].image
+      ) {
+        setIsLoadingLiveItem(true);
+        try {
+          await scanCoverForItem(roundItems[nextIndex], 'high');
         } finally {
           setIsLoadingLiveItem(false);
         }

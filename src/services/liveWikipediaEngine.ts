@@ -2,6 +2,7 @@ import { Category, WorkCategory, CulturalItem, GameMode, EasyDistractorMetadata 
 import { CULTURAL_ITEMS } from '../data/items';
 import { resolveSafeBookCoverItem } from './bookCoverResolver';
 import { resolveSafeMusicCoverItem } from './musicCoverResolver';
+import { prewarmCoverTextScanner, scanCoverForItem } from './coverTextScanner';
 import {
   getBroadEraLabel,
   sanitizeWikiGenre,
@@ -1125,21 +1126,33 @@ export async function getNextLiveRoundItem(
 
   if (minUnusedTarget > 0) {
     const targetKey = toEasyOptionKey(resolved.title, resolved.creator);
-    await ensureUnusedLiveDistractors(
-      resolved.category,
-      seenSlugs,
-      minUnusedTarget,
-      options?.usedDistractorKeys,
-      targetKey,
-      resolved.creator
-    );
+    await Promise.all([
+      ensureUnusedLiveDistractors(
+        resolved.category,
+        seenSlugs,
+        minUnusedTarget,
+        options?.usedDistractorKeys,
+        targetKey,
+        resolved.creator
+      ),
+      scanCoverForItem(resolved, 'high'),
+    ]);
+  } else {
+    await scanCoverForItem(resolved, 'high');
   }
 
   if (shouldPrewarmBackground) {
-    setTimeout(
-      () => refillLiveQueue(resolved.category, 6, 12, 26, seenSlugs).catch(() => {}),
-      320
-    );
+    const resolvedCategory = resolved.category;
+    setTimeout(() => {
+      void refillLiveQueue(resolvedCategory, 6, 12, 26, seenSlugs)
+        .then(() => {
+          const nextQueued = liveQueue[resolvedCategory][0];
+          if (nextQueued) {
+            void scanCoverForItem(nextQueued, 'low');
+          }
+        })
+        .catch(() => {});
+    }, 320);
   }
 
   return resolved;
@@ -1149,6 +1162,7 @@ let prewarmRunning = false;
 let preferredPrewarmCategory: WorkCategory | null = null;
 
 export function prewarmLiveQueues(priorityCategory?: Category) {
+  prewarmCoverTextScanner();
   if (priorityCategory && priorityCategory !== 'everything') {
     preferredPrewarmCategory = priorityCategory;
   }
@@ -1181,6 +1195,9 @@ export function prewarmLiveQueues(priorityCategory?: Category) {
           liveDistractorBank[cat].length < 22;
         if (needsWarm) {
           await refillLiveQueue(cat, 6, 10, 22).catch(() => {});
+          if ((cat === 'music' || cat === 'books') && liveQueue[cat][0]) {
+            void scanCoverForItem(liveQueue[cat][0], 'low');
+          }
           await new Promise(r => setTimeout(r, 320));
         }
       }

@@ -27,7 +27,7 @@ interface CachedCoverEntry {
   cacheable?: boolean;
 }
 
-const CACHE_STORAGE_KEY = 'whatchawhen_safe_book_covers_v6';
+const CACHE_STORAGE_KEY = 'whatchawhen_safe_book_covers_v7';
 const MAX_CACHE_ENTRIES = 250;
 const ANALYSIS_WIDTH = 120;
 
@@ -1046,13 +1046,11 @@ async function resolveCoverInternal(item: CulturalItem): Promise<CachedCoverEntr
   const origAnalysis = await analyzeBookCover(origUrl, { timeoutMs: 2400 });
   const origFlaggedByUrl = isUrlTitlePage(origUrl);
 
-  // If cover loads cleanly and does NOT display giant title letters or a printed title page, keep it!
-  if (origAnalysis && !origAnalysis.hasBigTitle && !origFlaggedByUrl) {
+  // Keep authentic illustrated/photographic book covers directly so the cover text scanner blurs only their text;
+  // only swap out bare text-only title pages or explicit title-page files.
+  if (origAnalysis && !origAnalysis.isTitlePage && !origFlaggedByUrl) {
     return { url: origUrl, altApplied: false, ts: Date.now(), cacheable: true };
   }
-
-  // Fallback score if canvas analysis timed out/failed on URL-flagged image
-  const origScore = origAnalysis ? origAnalysis.spoilerScore : origFlaggedByUrl ? 120 : 60;
 
   // 2. Fetch candidate non-spoiler covers / illustrations concurrently
   const [wikiCands, olCands] = await Promise.all([
@@ -1107,31 +1105,30 @@ async function resolveCoverInternal(item: CulturalItem): Promise<CachedCoverEntr
       }))
     );
 
+    const scoreCandidateVisual = (a: BookCoverAnalysis) =>
+      a.blankRowsRatio * 40 - Math.min(20, a.richColors);
+
     for (const res of analyses) {
-      if (!res.analysis) continue;
-      if (!bestCandidate || res.analysis.spoilerScore < bestCandidate.analysis.spoilerScore) {
+      if (!res.analysis || res.analysis.isTitlePage) continue;
+      if (
+        !bestCandidate ||
+        scoreCandidateVisual(res.analysis) < scoreCandidateVisual(bestCandidate.analysis)
+      ) {
         bestCandidate = { url: res.url, analysis: res.analysis };
       }
-      // Early-exit immediately on crisp clean art cover or illustration
-      if (!res.analysis.hasBigTitle && res.analysis.spoilerScore <= 12) {
+      // Early-exit immediately on crisp non-title-page cover art or illustration
+      if (
+        !res.analysis.isTitlePage &&
+        res.analysis.blankRowsRatio < 0.35 &&
+        res.analysis.richColors >= 9
+      ) {
         return { url: res.url, altApplied: true, ts: Date.now(), cacheable: true };
       }
     }
   }
 
-  // Replace if candidate eliminates big title lettering, replaces a bare title page,
-  // or materially reduces huge typography size when no completely clean cover exists.
-  const origWasTitlePage = Boolean(origAnalysis?.isTitlePage || origFlaggedByUrl);
-  const candidateClean =
-    bestCandidate &&
-    !bestCandidate.analysis.isTitlePage &&
-    (!bestCandidate.analysis.hasBigTitle ||
-      origWasTitlePage ||
-      (bestCandidate.analysis.spoilerScore < origScore - 15 &&
-        (!origAnalysis ||
-          bestCandidate.analysis.maxLineHeightRatio <= origAnalysis.maxLineHeightRatio * 0.75)));
-
-  if (bestCandidate && candidateClean) {
+  // Replace bare title page with any non-title-page illustrated edition or article illustration
+  if (bestCandidate && !bestCandidate.analysis.isTitlePage) {
     return {
       url: bestCandidate.url,
       altApplied: true,

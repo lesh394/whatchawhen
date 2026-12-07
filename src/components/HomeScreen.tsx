@@ -92,7 +92,7 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({
                   title: 'Music',
                   icon: '🎵',
                   subtitle: 'Albums & Singles',
-                  description: 'Covers from iconic albums and hits — blurred just enough so words won\'t spoil it.',
+                  description: 'Covers from iconic albums and hits — scanned before display so only title text is blurred.',
                   rules: [
                     'Slide or type what year it dropped.',
                     'Name the artist, title, or both — nailing both gets top points.'
@@ -128,7 +128,7 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({
                   title: 'Books',
                   icon: '📚',
                   subtitle: 'Classics & Bestsellers',
-                  description: 'Famous book covers with spoiler title text swapped out.',
+                  description: 'Famous book covers scanned ahead of display so only spoiler text regions are blurred.',
                   rules: [
                     'No zoom here — read the cover art, colors, and overall vibe.',
                     'Call the year it came out and name the book and author.'
@@ -206,7 +206,7 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({
                   description: 'Every round randomly pulls music, a book, or a painting.',
                   rules: [
                     'All three categories shuffled into one run.',
-                    'Music and book covers stay pixelated; paintings stay zoomable.'
+                    'Music and book covers blur only detected text while keeping art clear; paintings stay zoomable.'
                   ]
                 })}
                 className="absolute top-1.5 right-1.5 sm:top-2 sm:right-2 p-1.5 sm:p-1 bg-black/40 hover:bg-black/70 rounded-full text-emerald-300 hover:text-white cursor-pointer z-10"

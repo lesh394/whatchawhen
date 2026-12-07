@@ -1,15 +1,20 @@
-import React, { useRef, useEffect, useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
+import {
+  getCachedCoverTextMask,
+  renderScannedCoverToCanvas,
+  scanCoverFromImageElement,
+} from '../services/coverTextScanner';
 
 interface PixelCoverProps {
   imageUrl: string;
   altText: string;
   className?: string;
-  pixelWidth?: number; // target horizontal pixel resolution
+  pixelWidth?: number; // target horizontal pixel resolution for fallback mode
   placeholderIcon?: string;
   placeholderBgClass?: string;
 }
 
-export const PixelCover: React.FC<PixelCoverProps> = ({
+const PixelCoverInner: React.FC<PixelCoverProps> = ({
   imageUrl,
   altText,
   className = '',
@@ -18,73 +23,83 @@ export const PixelCover: React.FC<PixelCoverProps> = ({
   placeholderBgClass = 'bg-[#1f0f07]',
 }) => {
   const canvasRef = useRef<HTMLCanvasElement>(null);
-  const [isCanvasDrawn, setIsCanvasDrawn] = useState(false);
-  const [hasError, setHasError] = useState(false);
+  const [renderMode, setRenderMode] = useState<'selective' | 'pixelated' | null>(null);
+  const [loadFailed, setLoadFailed] = useState(false);
+
+  const hasError = !imageUrl || loadFailed;
 
   useEffect(() => {
-    let isCancelled = false;
-    setIsCanvasDrawn(false);
-    setHasError(false);
-
     const canvas = canvasRef.current;
     if (!canvas || !imageUrl) return;
 
+    const controller = new AbortController();
     const img = new Image();
     img.crossOrigin = 'anonymous';
-    img.src = imageUrl;
 
     img.onload = () => {
-      if (isCancelled || !canvas) return;
+      if (controller.signal.aborted) return;
 
-      const aspectRatio = img.naturalHeight / (img.naturalWidth || 1);
-      const lowWidth = pixelWidth;
-      const lowHeight = Math.max(1, Math.round(pixelWidth * aspectRatio));
+      const finishDraw = (scanResult: NonNullable<ReturnType<typeof getCachedCoverTextMask>>) => {
+        if (controller.signal.aborted) return;
+        const targetCanvas = canvasRef.current;
+        if (!targetCanvas) return;
+        const mode = renderScannedCoverToCanvas(targetCanvas, img, scanResult, pixelWidth);
+        setRenderMode(mode);
+      };
 
-      canvas.width = lowWidth;
-      canvas.height = lowHeight;
+      const cached = getCachedCoverTextMask(imageUrl);
+      if (cached) {
+        finishDraw(cached);
+        return;
+      }
 
-      const ctx = canvas.getContext('2d');
-      if (!ctx) return;
-
-      ctx.imageSmoothingEnabled = false;
-      ctx.drawImage(img, 0, 0, lowWidth, lowHeight);
-      setIsCanvasDrawn(true);
+      void scanCoverFromImageElement(img, imageUrl, 'high').then(
+        (scanResult) => finishDraw(scanResult),
+        () => {
+          if (!controller.signal.aborted) {
+            setLoadFailed(true);
+          }
+        }
+      );
     };
 
     img.onerror = () => {
-      if (!isCancelled) {
-        setIsCanvasDrawn(false);
-        setHasError(true);
+      if (!controller.signal.aborted) {
+        setLoadFailed(true);
       }
     };
 
+    img.src = imageUrl;
+
     return () => {
-      isCancelled = true;
+      controller.abort();
     };
   }, [imageUrl, pixelWidth]);
 
+  const isCanvasDrawn = renderMode !== null && !hasError;
+
   return (
     <div className={`relative w-full h-full overflow-hidden select-none flex items-center justify-center ${className}`}>
-      {/* 1. Loading Shimmer (prevents unpixelated cover flash) */}
+      {/* 1. Loading Shimmer (prevents unmasked cover flash) */}
       {!isCanvasDrawn && !hasError && (
         <div className={`absolute inset-0 ${placeholderBgClass} animate-pulse rounded flex items-center justify-center`}>
           <span className="text-2xl opacity-50">{placeholderIcon}</span>
         </div>
       )}
 
-      {/* 2. Fine-Grained 2D Pixelated Canvas */}
+      {/* 2. Selectively Text-Blurred Canvas (or Pixelated Safety Fallback) */}
       <canvas
         ref={canvasRef}
         className={`w-full h-full object-contain pointer-events-none select-none transition-opacity duration-200 ${
           isCanvasDrawn ? 'opacity-100' : 'opacity-0'
         }`}
         style={{
-          imageRendering: 'pixelated',
+          imageRendering: renderMode === 'pixelated' ? 'pixelated' : 'auto',
         }}
       />
 
-      {/* 3. Fallback CSS Mosaic (only if CORS/network blocks canvas load) */}
-      {hasError && !isCanvasDrawn && (
+      {/* 3. Fallback CSS Blur (only if CORS/network blocks canvas load) */}
+      {hasError && imageUrl && !isCanvasDrawn && (
         <div className="relative w-full h-full flex items-center justify-center overflow-hidden">
           <img
             src={imageUrl}
@@ -92,7 +107,7 @@ export const PixelCover: React.FC<PixelCoverProps> = ({
             decoding="async"
             className="w-full h-full object-contain pointer-events-none select-none"
             style={{
-              filter: 'blur(4px) contrast(1.2)',
+              filter: 'blur(10px) contrast(1.1)',
               imageRendering: 'pixelated',
             }}
           />
@@ -101,3 +116,7 @@ export const PixelCover: React.FC<PixelCoverProps> = ({
     </div>
   );
 };
+
+export const PixelCover: React.FC<PixelCoverProps> = (props) => (
+  <PixelCoverInner key={`${props.imageUrl}::${props.pixelWidth ?? 34}`} {...props} />
+);

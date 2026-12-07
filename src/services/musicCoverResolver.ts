@@ -16,7 +16,7 @@ interface CachedMusicCoverEntry {
   cacheable?: boolean;
 }
 
-const CACHE_STORAGE_KEY = 'whatchawhen_safe_music_covers_v6';
+const CACHE_STORAGE_KEY = 'whatchawhen_safe_music_covers_v7';
 const MAX_CACHE_ENTRIES = 250;
 
 const memoryCache = new Map<string, CachedMusicCoverEntry>();
@@ -447,15 +447,20 @@ async function resolveMusicCoverInternal(item: CulturalItem): Promise<CachedMusi
     return { url: origUrl, altApplied: false, ts: Date.now(), cacheable: false };
   }
 
-  // 1. Inspect the primary cover first with music typography heuristics
+  // 1. Inspect the primary cover first — keep authentic cover artwork directly so our scanner blurs only its text;
+  // only substitute bare wordmarks, sheet-music pages, or blank title cards.
   const origAnalysis = await analyzeBookCover(origUrl, { timeoutMs: 2400, coverType: 'music' });
   const origFlaggedByUrl = isUrlMusicSpoiler(origUrl);
 
-  if (origAnalysis && !origAnalysis.hasBigTitle && !origFlaggedByUrl) {
+  if (
+    origAnalysis &&
+    !origAnalysis.isTitlePage &&
+    !origFlaggedByUrl &&
+    !(origAnalysis.blankRowsRatio >= 0.58 && origAnalysis.richColors <= 5)
+  ) {
     return { url: origUrl, altApplied: false, ts: Date.now(), cacheable: true };
   }
 
-  const origScore = origAnalysis ? origAnalysis.spoilerScore : origFlaggedByUrl ? 120 : 60;
   const origAspect = origAnalysis ? origAnalysis.height / (origAnalysis.width || 1) : 1;
 
   // 2. Fetch alternate cover versions from Wikipedia media-list and Cover Art Archive
@@ -506,9 +511,7 @@ async function resolveMusicCoverInternal(item: CulturalItem): Promise<CachedMusi
       const a = res.analysis;
       if (!a) continue;
       if (
-        a.hasBigTitle ||
         a.isTitlePage ||
-        a.maxLineHeightRatio > 0.062 ||
         (a.blankRowsRatio >= 0.52 && a.richColors <= 6) ||
         isUrlMusicSpoiler(res.url)
       ) {
@@ -524,7 +527,7 @@ async function resolveMusicCoverInternal(item: CulturalItem): Promise<CachedMusi
       // Reject identical artwork variants / re-crops / shifted-banner pressings unless clearing an explicit title-page/logotype
       const sim = maxVisualSimilarity(origAnalysis?.lumaThumb, a.lumaThumb);
       const allowsSparseClear =
-        Boolean(origAnalysis?.isTitlePage) && !a.hasBigTitle && !a.isTitlePage && a.maxLineHeightRatio <= 0.045 && sim < 0.78;
+        Boolean(origAnalysis?.isTitlePage) && !a.isTitlePage && a.maxLineHeightRatio <= 0.045 && sim < 0.78;
       if (!origFlaggedByUrl && sim >= 0.62 && !allowsSparseClear) {
         continue;
       }
@@ -534,7 +537,7 @@ async function resolveMusicCoverInternal(item: CulturalItem): Promise<CachedMusi
       }
     }
 
-    if (bestCandidate && bestCandidate.analysis.spoilerScore <= 8) {
+    if (bestCandidate && bestCandidate.analysis.blankRowsRatio < 0.35 && bestCandidate.analysis.richColors >= 7) {
       break;
     }
   }
@@ -542,8 +545,7 @@ async function resolveMusicCoverInternal(item: CulturalItem): Promise<CachedMusi
   const candidateClean =
     bestCandidate &&
     !bestCandidate.analysis.isTitlePage &&
-    !bestCandidate.analysis.hasBigTitle &&
-    bestCandidate.analysis.spoilerScore < origScore - 18;
+    !(bestCandidate.analysis.blankRowsRatio >= 0.52 && bestCandidate.analysis.richColors <= 6);
 
   if (bestCandidate && candidateClean) {
     return {
