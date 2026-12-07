@@ -1,3 +1,7 @@
+/ocr/*.mjs
+  Content-Type: text/javascript; charset=utf-8
+  Cache-Control: public, max-age=31536000, immutable
+
 /ocr/*.wasm
   Content-Type: application/wasm
   Cache-Control: public, max-age=31536000, immutable

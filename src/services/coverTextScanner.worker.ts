@@ -30,6 +30,8 @@ interface DedicatedWorkerScope {
 
 const workerSelf = globalThis as unknown as DedicatedWorkerScope;
 
+const CDN_MJS_URL =
+  'https://cdn.jsdelivr.net/npm/onnxruntime-web@1.22.0/dist/ort-wasm-simd-threaded.mjs';
 const CDN_WASM_URL =
   'https://cdn.jsdelivr.net/npm/onnxruntime-web@1.22.0/dist/ort-wasm-simd-threaded.wasm';
 const CDN_MODEL_URL =
@@ -37,6 +39,27 @@ const CDN_MODEL_URL =
 
 let sessionPromise: Promise<ort.InferenceSession | null> | null = null;
 let cachedSession: ort.InferenceSession | null = null;
+
+async function resolveValidMjsUrl(
+  primaryUrl: string,
+  cdnFallbackUrl: string
+): Promise<string> {
+  try {
+    const response = await fetch(primaryUrl, { credentials: 'same-origin' });
+    if (response.ok) {
+      const contentType = (response.headers.get('content-type') || '').toLowerCase();
+      if (!contentType.includes('text/html')) {
+        const text = await response.text();
+        if (text.includes('ortWasmThreaded')) {
+          return primaryUrl;
+        }
+      }
+    }
+  } catch {
+    // Fall back to CDN module URL
+  }
+  return cdnFallbackUrl;
+}
 
 async function fetchBinaryWithFallback(
   primaryUrl: string,
@@ -65,22 +88,25 @@ async function ensureOrtSession(baseUrl: string): Promise<ort.InferenceSession |
     sessionPromise = (async () => {
       try {
         const normalizedBase = baseUrl.endsWith('/') ? baseUrl : `${baseUrl}/`;
+        const primaryMjsUrl = `${normalizedBase}ocr/ort-wasm-simd-threaded.mjs`;
+        const primaryWasmUrl = `${normalizedBase}ocr/ort-wasm-simd-threaded.wasm`;
+        const primaryModelUrl = `${normalizedBase}ocr/ch_PP-OCRv4_det_infer.onnx`;
+
+        const [mjsUrl, wasmBuffer, modelBuffer] = await Promise.all([
+          resolveValidMjsUrl(primaryMjsUrl, CDN_MJS_URL),
+          fetchBinaryWithFallback(primaryWasmUrl, CDN_WASM_URL),
+          fetchBinaryWithFallback(primaryModelUrl, CDN_MODEL_URL),
+        ]);
+
         ort.env.wasm.numThreads = 1;
         ort.env.wasm.simd = true;
         ort.env.wasm.proxy = false;
-
-        const [wasmBuffer, modelBuffer] = await Promise.all([
-          fetchBinaryWithFallback(
-            `${normalizedBase}ocr/ort-wasm-simd-threaded.wasm`,
-            CDN_WASM_URL
-          ),
-          fetchBinaryWithFallback(
-            `${normalizedBase}ocr/ch_PP-OCRv4_det_infer.onnx`,
-            CDN_MODEL_URL
-          ),
-        ]);
-
+        ort.env.wasm.wasmPaths = {
+          mjs: mjsUrl,
+          wasm: mjsUrl === CDN_MJS_URL ? CDN_WASM_URL : primaryWasmUrl,
+        };
         ort.env.wasm.wasmBinary = wasmBuffer;
+
         const session = await ort.InferenceSession.create(new Uint8Array(modelBuffer), {
           executionProviders: ['wasm'],
           graphOptimizationLevel: 'all',

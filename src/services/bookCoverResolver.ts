@@ -27,7 +27,7 @@ interface CachedCoverEntry {
   cacheable?: boolean;
 }
 
-const CACHE_STORAGE_KEY = 'whatchawhen_safe_book_covers_v7';
+const CACHE_STORAGE_KEY = 'whatchawhen_safe_book_covers_v8';
 const MAX_CACHE_ENTRIES = 250;
 const ANALYSIS_WIDTH = 120;
 
@@ -1036,6 +1036,13 @@ async function fetchOpenLibraryCoverCandidates(
   }
 }
 
+function isTextOnlyBookCover(a: BookCoverAnalysis): boolean {
+  return (
+    a.isTitlePage ||
+    (a.totalBigTextRatio >= 0.24 && (a.blankRowsRatio >= 0.34 || a.richColors <= 13))
+  );
+}
+
 async function resolveCoverInternal(item: CulturalItem): Promise<CachedCoverEntry> {
   const origUrl = item.image;
   if (!origUrl) {
@@ -1047,8 +1054,8 @@ async function resolveCoverInternal(item: CulturalItem): Promise<CachedCoverEntr
   const origFlaggedByUrl = isUrlTitlePage(origUrl);
 
   // Keep authentic illustrated/photographic book covers directly so the cover text scanner blurs only their text;
-  // only swap out bare text-only title pages or explicit title-page files.
-  if (origAnalysis && !origAnalysis.isTitlePage && !origFlaggedByUrl) {
+  // swap out bare title pages and pure text-wall jackets.
+  if (origAnalysis && !isTextOnlyBookCover(origAnalysis) && !origFlaggedByUrl) {
     return { url: origUrl, altApplied: false, ts: Date.now(), cacheable: true };
   }
 
@@ -1088,7 +1095,8 @@ async function resolveCoverInternal(item: CulturalItem): Promise<CachedCoverEntr
 
   // 3. Evaluate candidates in fast parallel batches with an overall 5.5s deadline
   const deadline = Date.now() + 5500;
-  let bestCandidate: { url: string; analysis: BookCoverAnalysis } | null = null;
+  let bestRichCandidate: { url: string; analysis: BookCoverAnalysis } | null = null;
+  let bestNonTitleCandidate: { url: string; analysis: BookCoverAnalysis } | null = null;
 
   for (let i = 0; i < candidates.length; i += 4) {
     if (Date.now() >= deadline) break;
@@ -1111,26 +1119,31 @@ async function resolveCoverInternal(item: CulturalItem): Promise<CachedCoverEntr
     for (const res of analyses) {
       if (!res.analysis || res.analysis.isTitlePage) continue;
       if (
-        !bestCandidate ||
-        scoreCandidateVisual(res.analysis) < scoreCandidateVisual(bestCandidate.analysis)
+        !bestNonTitleCandidate ||
+        scoreCandidateVisual(res.analysis) < scoreCandidateVisual(bestNonTitleCandidate.analysis)
       ) {
-        bestCandidate = { url: res.url, analysis: res.analysis };
+        bestNonTitleCandidate = { url: res.url, analysis: res.analysis };
       }
-      // Early-exit immediately on crisp non-title-page cover art or illustration
-      if (
-        !res.analysis.isTitlePage &&
-        res.analysis.blankRowsRatio < 0.35 &&
-        res.analysis.richColors >= 9
-      ) {
-        return { url: res.url, altApplied: true, ts: Date.now(), cacheable: true };
+      if (!isTextOnlyBookCover(res.analysis)) {
+        if (
+          !bestRichCandidate ||
+          scoreCandidateVisual(res.analysis) < scoreCandidateVisual(bestRichCandidate.analysis)
+        ) {
+          bestRichCandidate = { url: res.url, analysis: res.analysis };
+        }
+        // Early-exit immediately on crisp illustrated cover art
+        if (res.analysis.blankRowsRatio < 0.35 && res.analysis.richColors >= 9) {
+          return { url: res.url, altApplied: true, ts: Date.now(), cacheable: true };
+        }
       }
     }
   }
 
-  // Replace bare title page with any non-title-page illustrated edition or article illustration
-  if (bestCandidate && !bestCandidate.analysis.isTitlePage) {
+  // Prefer non-text-wall illustrated covers first; fall back to any non-title-page cover if replacing a bare title page
+  const chosenCandidate = bestRichCandidate || bestNonTitleCandidate;
+  if (chosenCandidate && !chosenCandidate.analysis.isTitlePage) {
     return {
-      url: bestCandidate.url,
+      url: chosenCandidate.url,
       altApplied: true,
       ts: Date.now(),
       cacheable: true,

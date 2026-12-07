@@ -7,19 +7,29 @@ const __dirname = path.dirname(__filename);
 const rootDir = path.resolve(__dirname, '..');
 const destDir = path.join(rootDir, 'public', 'ocr');
 
-const MIN_BYTES = 1_000_000;
 const MAX_BYTES = 24 * 1024 * 1024; // Cloudflare Pages enforces a 25 MiB per-file limit
 
 const ASSETS = [
   {
+    src: path.join(rootDir, 'node_modules', 'onnxruntime-web', 'dist', 'ort-wasm-simd-threaded.mjs'),
+    dest: path.join(destDir, 'ort-wasm-simd-threaded.mjs'),
+    label: 'onnxruntime-web Emscripten loader module',
+    minBytes: 10_000,
+    maxBytes: MAX_BYTES,
+  },
+  {
     src: path.join(rootDir, 'node_modules', 'onnxruntime-web', 'dist', 'ort-wasm-simd-threaded.wasm'),
     dest: path.join(destDir, 'ort-wasm-simd-threaded.wasm'),
     label: 'onnxruntime-web SIMD WASM',
+    minBytes: 1_000_000,
+    maxBytes: MAX_BYTES,
   },
   {
     src: path.join(rootDir, 'node_modules', '@gutenye', 'ocr-models', 'assets', 'ch_PP-OCRv4_det_infer.onnx'),
     dest: path.join(destDir, 'ch_PP-OCRv4_det_infer.onnx'),
     label: 'PP-OCRv4 DBNet text detector ONNX',
+    minBytes: 1_000_000,
+    maxBytes: MAX_BYTES,
   },
 ];
 
@@ -30,9 +40,9 @@ for (const asset of ASSETS) {
     throw new Error(`Missing required OCR source asset (${asset.label}): ${asset.src}`);
   }
   const srcStat = fs.statSync(asset.src);
-  if (srcStat.size <= MIN_BYTES || srcStat.size >= MAX_BYTES) {
+  if (srcStat.size <= asset.minBytes || srcStat.size >= asset.maxBytes) {
     throw new Error(
-      `Invalid size for ${asset.label} (${srcStat.size} bytes): must be between ${MIN_BYTES} and ${MAX_BYTES} bytes.`
+      `Invalid size for ${asset.label} (${srcStat.size} bytes): must be between ${asset.minBytes} and ${asset.maxBytes} bytes.`
     );
   }
 
@@ -49,7 +59,11 @@ for (const asset of ASSETS) {
   }
 
   const finalStat = fs.statSync(asset.dest);
-  if (!fs.existsSync(asset.dest) || finalStat.size <= MIN_BYTES || finalStat.size >= MAX_BYTES) {
+  if (
+    !fs.existsSync(asset.dest) ||
+    finalStat.size <= asset.minBytes ||
+    finalStat.size >= asset.maxBytes
+  ) {
     throw new Error(
       `Destination OCR asset validation failed (${asset.dest}): ${finalStat.size} bytes.`
     );

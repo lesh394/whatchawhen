@@ -42,6 +42,7 @@ interface ProbComponent {
   maxY: number;
   bw: number;
   bh: number;
+  area: number;
   pad: number;
   pixels: number[];
   boundaryPixels: number[];
@@ -528,17 +529,27 @@ function createDiscStamper(mask: Uint8Array, w: number, h: number) {
   };
 }
 
-function paintRoundedBox(
+function paintRoundedRect(
   mask: Uint8Array,
   w: number,
   h: number,
-  box: HeuristicTextBox
+  minX: number,
+  maxX: number,
+  minY: number,
+  maxY: number,
+  padX: number,
+  padY: number
 ): void {
-  const x0 = clamp(box.minX - box.pad, 0, w - 1);
-  const x1 = clamp(box.maxX + box.pad, 0, w - 1);
-  const y0 = clamp(box.minY - box.pad, 0, h - 1);
-  const y1 = clamp(box.maxY + box.pad, 0, h - 1);
-  const cornerR = Math.min(Math.round(box.pad * 0.65), Math.floor((x1 - x0) / 3), Math.floor((y1 - y0) / 3));
+  const x0 = clamp(minX - padX, 0, w - 1);
+  const x1 = clamp(maxX + padX, 0, w - 1);
+  const y0 = clamp(minY - padY, 0, h - 1);
+  const y1 = clamp(maxY + padY, 0, h - 1);
+  const basePad = Math.min(padX, padY);
+  const cornerR = Math.min(
+    Math.round(basePad * 0.65),
+    Math.floor((x1 - x0) / 3),
+    Math.floor((y1 - y0) / 3)
+  );
   const rSq = cornerR * cornerR;
 
   for (let y = y0; y <= y1; y++) {
@@ -573,6 +584,15 @@ function paintRoundedBox(
       mask[y * w + x] = 1;
     }
   }
+}
+
+function paintRoundedBox(
+  mask: Uint8Array,
+  w: number,
+  h: number,
+  box: HeuristicTextBox
+): void {
+  paintRoundedRect(mask, w, h, box.minX, box.maxX, box.minY, box.maxY, box.pad, box.pad);
 }
 
 function countMaskRegions(mask: Uint8Array, w: number, h: number): { regionCount: number; maskedPixels: number } {
@@ -626,7 +646,7 @@ export async function detectCoverTextMaskCore(
   srcH: number,
   runDbNet?: DbNetRunner
 ): Promise<CoverTextMaskResult> {
-  const fineSize = computeDbNetTargetSize(srcW, srcH, 448, 1.25);
+  const fineSize = computeDbNetTargetSize(srcW, srcH, 448, 2.0);
   const maskW = fineSize.width;
   const maskH = fineSize.height;
 
@@ -643,31 +663,33 @@ export async function detectCoverTextMaskCore(
         fusedProb = new Float32Array(probFine.subarray(0, maskW * maskH));
         usedNeuralDetector = true;
 
-        // Coarse pass captures oversized display headlines (20%-50% cover height) inside DBNet's receptive field
-        if (Math.max(maskW, maskH) > 224) {
-          const coarseSize = computeDbNetTargetSize(srcW, srcH, 192, 1.0);
-          if (coarseSize.width !== maskW || coarseSize.height !== maskH) {
-            const coarseRgba = resizeRgbaBilinear(rgba, srcW, srcH, coarseSize.width, coarseSize.height);
-            const coarseTensor = rgbaToPaddleBgrChw(coarseRgba, coarseSize.width, coarseSize.height);
-            const probCoarse = await runDbNet(coarseTensor, coarseSize.height, coarseSize.width);
+        const maxDim = Math.max(maskW, maskH);
+        const total = maskW * maskH;
 
-            if (probCoarse && probCoarse.length >= coarseSize.width * coarseSize.height) {
-              const upsampledCoarse = upsampleProbBilinear(
-                probCoarse,
-                coarseSize.width,
-                coarseSize.height,
-                maskW,
-                maskH
-              );
-              const total = maskW * maskH;
-              for (let i = 0; i < total; i++) {
-                const cVal = upsampledCoarse[i] * 0.95;
-                if (cVal > fusedProb[i]) {
-                  fusedProb[i] = cVal;
-                }
+        const fuseCoarsePass = async (targetSide: number, weight: number) => {
+          const size = computeDbNetTargetSize(srcW, srcH, targetSide, 1.0);
+          if (size.width === maskW && size.height === maskH) return;
+          const resized = resizeRgbaBilinear(rgba, srcW, srcH, size.width, size.height);
+          const tensor = rgbaToPaddleBgrChw(resized, size.width, size.height);
+          const prob = await runDbNet(tensor, size.height, size.width);
+          if (prob && prob.length >= size.width * size.height) {
+            const upsampled = upsampleProbBilinear(prob, size.width, size.height, maskW, maskH);
+            for (let i = 0; i < total; i++) {
+              const v = upsampled[i] * weight;
+              if (v > fusedProb![i]) {
+                fusedProb![i] = v;
               }
             }
           }
+        };
+
+        // Medium-coarse pass captures mid/large cover display headlines
+        if (maxDim > 256) {
+          await fuseCoarsePass(224, 0.95);
+        }
+        // Super-coarse pass captures massive billboard titles & stylized 3D rock/metal band logos
+        if (maxDim > 160) {
+          await fuseCoarsePass(128, 0.92);
         }
       }
     } catch {
@@ -680,13 +702,14 @@ export async function detectCoverTextMaskCore(
   const keptComponents: ProbComponent[] = [];
 
   if (usedNeuralDetector && fusedProb) {
+    const BIN_THRESH = 0.17;
     const total = maskW * maskH;
     const visited = new Uint8Array(total);
     const queue = new Int32Array(total);
-    const maxPadAllowed = Math.max(8, Math.round(Math.max(maskW, maskH) * 0.085));
+    const maxPadAllowed = Math.max(10, Math.round(Math.max(maskW, maskH) * 0.095));
 
     for (let i = 0; i < total; i++) {
-      if (fusedProb[i] < 0.2 || visited[i] !== 0) continue;
+      if (fusedProb[i] < BIN_THRESH || visited[i] !== 0) continue;
 
       let head = 0;
       let tail = 0;
@@ -717,18 +740,16 @@ export async function detectCoverTextMaskCore(
         if (cy < minY) minY = cy;
         if (cy > maxY) maxY = cy;
 
-        let isBoundary = false;
         if (
           cx === 0 ||
           cx === maskW - 1 ||
           cy === 0 ||
           cy === maskH - 1 ||
-          fusedProb[cur - 1] < 0.2 ||
-          fusedProb[cur + 1] < 0.2 ||
-          fusedProb[cur - maskW] < 0.2 ||
-          fusedProb[cur + maskW] < 0.2
+          fusedProb[cur - 1] < BIN_THRESH ||
+          fusedProb[cur + 1] < BIN_THRESH ||
+          fusedProb[cur - maskW] < BIN_THRESH ||
+          fusedProb[cur + maskW] < BIN_THRESH
         ) {
-          isBoundary = true;
           perimeter++;
           boundaryPixels.push(cur);
         }
@@ -740,14 +761,11 @@ export async function detectCoverTextMaskCore(
             const nx = cx + dx;
             if (nx < 0 || nx >= maskW) continue;
             const ni = ny * maskW + nx;
-            if (fusedProb[ni] >= 0.2 && visited[ni] === 0) {
+            if (fusedProb[ni] >= BIN_THRESH && visited[ni] === 0) {
               visited[ni] = 1;
               queue[tail++] = ni;
             }
           }
-        }
-        if (isBoundary) {
-          // Recorded above; keeps TS clean
         }
       }
 
@@ -760,7 +778,7 @@ export async function detectCoverTextMaskCore(
         area >= 8 &&
         Math.max(bw, bh) >= 5 &&
         Math.min(bw, bh) >= 2 &&
-        ((meanProb >= 0.28 && maxProb >= 0.42) || (area >= 45 && meanProb >= 0.24 && maxProb >= 0.36));
+        ((meanProb >= 0.25 && maxProb >= 0.38) || (area >= 40 && meanProb >= 0.21 && maxProb >= 0.33));
 
       if (!meetsThresholds) continue;
 
@@ -769,7 +787,7 @@ export async function detectCoverTextMaskCore(
         4,
         Math.min(bw, bh) + 4
       );
-      const pad = clamp(Math.round(thickness * 0.85 + 4), 6, maxPadAllowed);
+      const pad = clamp(Math.round(thickness * 0.95 + 5), 7, maxPadAllowed);
 
       for (const px of compPixels) {
         dilatedMask[px] = 1;
@@ -778,10 +796,10 @@ export async function detectCoverTextMaskCore(
       const bPixels = [...boundaryPixels];
       // Add subtle horizontal end-caps for wide word segments so terminal strokes don't peek out
       if (bw >= bh * 1.15) {
-        const capW = Math.round(pad * 0.45);
+        const capW = Math.round(pad * 0.75);
         if (capW > 0) {
-          const capY0 = minY + Math.floor(bh * 0.15);
-          const capY1 = maxY - Math.floor(bh * 0.15);
+          const capY0 = minY + Math.floor(bh * 0.12);
+          const capY1 = maxY - Math.floor(bh * 0.12);
           const leftCapX = Math.max(0, minX - capW);
           const rightCapX = Math.min(maskW - 1, maxX + capW);
           for (let y = capY0; y <= capY1; y++) {
@@ -804,6 +822,7 @@ export async function detectCoverTextMaskCore(
         maxY,
         bw,
         bh,
+        area,
         pad,
         pixels: compPixels,
         boundaryPixels: bPixels,
@@ -812,8 +831,27 @@ export async function detectCoverTextMaskCore(
 
     const stampDisc = createDiscStamper(dilatedMask, maskW, maskH);
 
-    // Bridge collinear horizontal word gaps BEFORE morphological disc dilation
+    const isBarEligible = (c: ProbComponent) => {
+      const boxFill = c.area / Math.max(1, c.bw * c.bh);
+      return (
+        c.bw >= c.bh * 1.15 ||
+        boxFill >= 0.26 ||
+        (c.bh >= c.bw * 1.8 && boxFill >= 0.24)
+      );
+    };
+
+    // Bridge collinear horizontal word gaps BEFORE morphological disc dilation & union collinear line bars
     const sorted = [...keptComponents].sort((a, b) => a.minX - b.minX);
+    const parent = sorted.map((_, idx) => idx);
+    const findRoot = (idx: number): number => {
+      let cur = idx;
+      while (parent[cur] !== cur) {
+        parent[cur] = parent[parent[cur]];
+        cur = parent[cur];
+      }
+      return cur;
+    };
+
     for (let i = 0; i < sorted.length; i++) {
       const a = sorted[i];
       const cyA = (a.minY + a.maxY) * 0.5;
@@ -823,15 +861,30 @@ export async function detectCoverTextMaskCore(
         if (gapX <= 0) continue;
 
         const maxH = Math.max(a.bh, b.bh);
-        if (gapX > 2.2 * maxH) break;
+        if (gapX > 4.5 * maxH) break;
 
         const minH = Math.min(a.bh, b.bh);
-        if (minH / maxH < 0.42) continue;
+        if (minH / maxH < 0.38) continue;
 
         const yOv = Math.min(a.maxY, b.maxY) - Math.max(a.minY, b.minY) + 1;
         const cyB = (b.minY + b.maxY) * 0.5;
         const cyDelta = Math.abs(cyA - cyB);
-        if (yOv < 0.4 * minH && cyDelta > 0.45 * maxH) continue;
+        if (yOv < 0.35 * minH && cyDelta > 0.48 * maxH) continue;
+
+        const maxAllowedGap =
+          yOv >= 0.65 * minH &&
+          cyDelta <= 0.25 * maxH &&
+          minH / maxH >= 0.6 &&
+          (a.bw >= a.bh * 2.0 || b.bw >= b.bh * 2.0)
+            ? 4.5 * maxH
+            : 2.4 * maxH;
+        if (gapX > maxAllowedGap) continue;
+
+        if (isBarEligible(a) && isBarEligible(b)) {
+          const rA = findRoot(i);
+          const rB = findRoot(j);
+          if (rA !== rB) parent[rB] = rA;
+        }
 
         const bridgePad = Math.max(a.pad, b.pad);
         let bridgeY0 = Math.max(a.minY, b.minY);
@@ -860,7 +913,66 @@ export async function detectCoverTextMaskCore(
       }
     }
 
-    // Morphological disc dilation around every component boundary
+    // Paint full-corner padded rounded rectangles for horizontal/vertical word bars & collinear line groups
+    const lineGroups = new Map<
+      number,
+      { minX: number; maxX: number; minY: number; maxY: number; pad: number; count: number }
+    >();
+    const maxPadXAllowed = Math.round(maskW * 0.11);
+
+    for (let i = 0; i < sorted.length; i++) {
+      const comp = sorted[i];
+      if (!isBarEligible(comp)) continue;
+
+      const padX =
+        comp.bw >= comp.bh * 1.2
+          ? clamp(Math.round(comp.pad * 1.2 + comp.bw * 0.035), 8, maxPadXAllowed)
+          : comp.pad;
+      paintRoundedRect(
+        dilatedMask,
+        maskW,
+        maskH,
+        comp.minX,
+        comp.maxX,
+        comp.minY,
+        comp.maxY,
+        padX,
+        comp.pad
+      );
+
+      const root = findRoot(i);
+      const grp = lineGroups.get(root);
+      if (!grp) {
+        lineGroups.set(root, {
+          minX: comp.minX,
+          maxX: comp.maxX,
+          minY: comp.minY,
+          maxY: comp.maxY,
+          pad: comp.pad,
+          count: 1,
+        });
+      } else {
+        grp.minX = Math.min(grp.minX, comp.minX);
+        grp.maxX = Math.max(grp.maxX, comp.maxX);
+        grp.minY = Math.min(grp.minY, comp.minY);
+        grp.maxY = Math.max(grp.maxY, comp.maxY);
+        grp.pad = Math.max(grp.pad, comp.pad);
+        grp.count += 1;
+      }
+    }
+
+    for (const grp of lineGroups.values()) {
+      if (grp.count < 2) continue;
+      const gBw = grp.maxX - grp.minX + 1;
+      const gBh = grp.maxY - grp.minY + 1;
+      const padX =
+        gBw >= gBh * 1.2
+          ? clamp(Math.round(grp.pad * 1.2 + gBw * 0.035), 8, maxPadXAllowed)
+          : grp.pad;
+      paintRoundedRect(dilatedMask, maskW, maskH, grp.minX, grp.maxX, grp.minY, grp.maxY, padX, grp.pad);
+    }
+
+    // Morphological disc dilation around every component boundary (preserves curved/arched contour softness)
     for (const comp of keptComponents) {
       const r = comp.pad + 1;
       for (const bIdx of comp.boundaryPixels) {

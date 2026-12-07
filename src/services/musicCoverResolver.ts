@@ -16,7 +16,7 @@ interface CachedMusicCoverEntry {
   cacheable?: boolean;
 }
 
-const CACHE_STORAGE_KEY = 'whatchawhen_safe_music_covers_v7';
+const CACHE_STORAGE_KEY = 'whatchawhen_safe_music_covers_v8';
 const MAX_CACHE_ENTRIES = 250;
 
 const memoryCache = new Map<string, CachedMusicCoverEntry>();
@@ -441,6 +441,14 @@ function maxVisualSimilarity(a?: number[], b?: number[]): number {
   return best;
 }
 
+function isTextOnlyMusicCover(a: BookCoverAnalysis): boolean {
+  return (
+    a.isTitlePage ||
+    (a.blankRowsRatio >= 0.54 && a.richColors <= 6) ||
+    (a.totalBigTextRatio >= 0.28 && a.richColors <= 10)
+  );
+}
+
 async function resolveMusicCoverInternal(item: CulturalItem): Promise<CachedMusicCoverEntry> {
   const origUrl = item.image;
   if (!origUrl) {
@@ -448,16 +456,11 @@ async function resolveMusicCoverInternal(item: CulturalItem): Promise<CachedMusi
   }
 
   // 1. Inspect the primary cover first — keep authentic cover artwork directly so our scanner blurs only its text;
-  // only substitute bare wordmarks, sheet-music pages, or blank title cards.
+  // only substitute bare wordmarks, sheet-music pages, or pure text-wall title cards.
   const origAnalysis = await analyzeBookCover(origUrl, { timeoutMs: 2400, coverType: 'music' });
   const origFlaggedByUrl = isUrlMusicSpoiler(origUrl);
 
-  if (
-    origAnalysis &&
-    !origAnalysis.isTitlePage &&
-    !origFlaggedByUrl &&
-    !(origAnalysis.blankRowsRatio >= 0.58 && origAnalysis.richColors <= 5)
-  ) {
+  if (origAnalysis && !isTextOnlyMusicCover(origAnalysis) && !origFlaggedByUrl) {
     return { url: origUrl, altApplied: false, ts: Date.now(), cacheable: true };
   }
 

@@ -11,14 +11,15 @@ interface WorkerResponseMessage {
 
 const MAX_CACHE_ENTRIES = 120;
 const SCAN_INPUT_MAX_SIDE = 448;
-const IMAGE_LOAD_TIMEOUT_MS = 4500;
-const COLD_WORKER_TIMEOUT_MS = 6000;
-const WARM_WORKER_TIMEOUT_MS = 3200;
+const IMAGE_LOAD_TIMEOUT_MS = 7000;
+const COLD_WORKER_TIMEOUT_MS = 20000;
+const WARM_WORKER_TIMEOUT_MS = 8000;
 
 const maskCache = new Map<string, CoverTextMaskResult>();
 const inflightScans = new Map<string, Promise<CoverTextMaskResult>>();
 
 let scannerWorker: Worker | null = null;
+let workerCrashCount = 0;
 let workerFailed = false;
 let isWorkerWarmed = false;
 let warmupStarted = false;
@@ -86,7 +87,10 @@ function ensureWorker(): Worker | null {
     };
 
     worker.onerror = () => {
-      workerFailed = true;
+      workerCrashCount += 1;
+      workerFailed = workerCrashCount >= 2;
+      warmupStarted = false;
+      isWorkerWarmed = false;
       for (const [id, pending] of pendingRequests.entries()) {
         clearTimeout(pending.timer);
         pending.reject(new Error('Cover text scanner worker failed.'));
@@ -130,6 +134,10 @@ export function prewarmCoverTextScanner(): void {
     id,
     baseUrl: getAppBaseUrl(),
   });
+}
+
+if (typeof window !== 'undefined' && typeof Worker !== 'undefined') {
+  setTimeout(() => prewarmCoverTextScanner(), 40);
 }
 
 export function getCachedCoverTextMask(imageUrl: string): CoverTextMaskResult | undefined {
@@ -264,7 +272,9 @@ export async function scanCoverFromImageElement(
 
   const job = runWorkerScan(pixels.data, pixels.width, pixels.height, priority)
     .then((res) => {
-      setCachedMaskEntry(imageUrl, res);
+      if (res.usedNeuralDetector) {
+        setCachedMaskEntry(imageUrl, res);
+      }
       return res;
     })
     .finally(() => {
@@ -291,11 +301,11 @@ export async function scanCoverTextByUrl(
 
   const job = new Promise<CoverTextMaskResult>((resolve) => {
     let settled = false;
-    const finish = (val: CoverTextMaskResult, cacheable: boolean) => {
+    const finish = (val: CoverTextMaskResult, allowCache: boolean) => {
       if (settled) return;
       settled = true;
       clearTimeout(timer);
-      if (cacheable) {
+      if (allowCache && val.usedNeuralDetector) {
         setCachedMaskEntry(imageUrl, val);
       }
       resolve(val);
