@@ -1740,64 +1740,66 @@ export async function getNextLiveRoundItem(
   const roundIndex = options?.roundIndex ?? 0;
   const targetProgress = getDifficultyProgress(difficulty, gameMode, roundIndex);
 
-  popularityPool[concreteCategory] = popularityPool[concreteCategory].filter(
-    entry => !isWorkSeen(entry.item, seenSlugs)
-  );
-  liveQueue[concreteCategory] = liveQueue[concreteCategory].filter(
-    it => !isWorkSeen(it, seenSlugs)
-  );
-
   let resolved: CulturalItem | null = null;
   let shouldPrewarmBackground = false;
+  const maxCoverSafetyAttempts =
+    concreteCategory === 'art' || typeof document === 'undefined' ? 1 : 5;
 
-  const pickCachedMatchingProgress = (): CulturalItem | null => {
-    const matching = popularityPool[concreteCategory].filter(
-      e => Math.abs(e.progress - targetProgress) <= 0.1 && !isWorkSeen(e.item, seenSlugs)
-    );
-    const chosenEntry = pickFromPopularityEntries(matching, targetProgress, Math.random);
-    if (!chosenEntry) return null;
+  const pickNextCandidateItem = async (): Promise<CulturalItem> => {
     popularityPool[concreteCategory] = popularityPool[concreteCategory].filter(
-      e => e.item.wikiSlug.toLowerCase() !== chosenEntry.item.wikiSlug.toLowerCase()
+      entry => !isWorkSeen(entry.item, seenSlugs)
     );
-    return chosenEntry.item;
-  };
+    liveQueue[concreteCategory] = liveQueue[concreteCategory].filter(
+      it => !isWorkSeen(it, seenSlugs)
+    );
 
-  let candidate = pickCachedMatchingProgress();
+    const pickCachedMatchingProgress = (): CulturalItem | null => {
+      const matching = popularityPool[concreteCategory].filter(
+        e => Math.abs(e.progress - targetProgress) <= 0.1 && !isWorkSeen(e.item, seenSlugs)
+      );
+      const chosenEntry = pickFromPopularityEntries(matching, targetProgress, Math.random);
+      if (!chosenEntry) return null;
+      popularityPool[concreteCategory] = popularityPool[concreteCategory].filter(
+        e => e.item.wikiSlug.toLowerCase() !== chosenEntry.item.wikiSlug.toLowerCase()
+      );
+      return chosenEntry.item;
+    };
 
-  if (!candidate) {
-    for (let attempt = 0; attempt < 4 && !candidate; attempt++) {
-      const batch = await fetchPopularityBatch(concreteCategory, targetProgress, Math.random, {
-        preferDiverseArt: concreteCategory === 'art' && roundIndex > 0,
-        addToDistractorBank: true,
-        forceZeroOffset: attempt >= 3,
-        offsetShift: attempt === 1 ? 12 : attempt === 2 ? -12 : 0,
-      });
-      if (batch.length > 0) {
-        storePopularityPoolEntries(concreteCategory, batch);
-        const unseenBatch = batch.filter(e => !isWorkSeen(e.item, seenSlugs));
-        const picked = pickFromPopularityEntries(unseenBatch, targetProgress, Math.random);
-        if (picked) {
-          popularityPool[concreteCategory] = popularityPool[concreteCategory].filter(
-            e => e.item.wikiSlug.toLowerCase() !== picked.item.wikiSlug.toLowerCase()
-          );
-          candidate = picked.item;
+    let candidate = pickCachedMatchingProgress();
+
+    if (!candidate) {
+      for (let attempt = 0; attempt < 4 && !candidate; attempt++) {
+        const batch = await fetchPopularityBatch(concreteCategory, targetProgress, Math.random, {
+          preferDiverseArt: concreteCategory === 'art' && roundIndex > 0,
+          addToDistractorBank: true,
+          forceZeroOffset: attempt >= 3,
+          offsetShift: attempt === 1 ? 12 : attempt === 2 ? -12 : 0,
+        });
+        if (batch.length > 0) {
+          storePopularityPoolEntries(concreteCategory, batch);
+          const unseenBatch = batch.filter(e => !isWorkSeen(e.item, seenSlugs));
+          const picked = pickFromPopularityEntries(unseenBatch, targetProgress, Math.random);
+          if (picked) {
+            popularityPool[concreteCategory] = popularityPool[concreteCategory].filter(
+              e => e.item.wikiSlug.toLowerCase() !== picked.item.wikiSlug.toLowerCase()
+            );
+            candidate = picked.item;
+          }
         }
       }
     }
-  }
 
-  if (candidate) {
-    recordSeenWork(candidate);
-    let nextItem = candidate;
-    if (candidate.category === 'books') nextItem = await resolveSafeBookCoverItem(candidate);
-    else if (candidate.category === 'music') nextItem = await resolveSafeMusicCoverItem(candidate);
-    recordSeenWork(nextItem);
-    resolved = nextItem;
-    shouldPrewarmBackground = true;
-  }
+    if (candidate) {
+      recordSeenWork(candidate);
+      let nextItem = candidate;
+      if (candidate.category === 'books') nextItem = await resolveSafeBookCoverItem(candidate);
+      else if (candidate.category === 'music') nextItem = await resolveSafeMusicCoverItem(candidate);
+      recordSeenWork(nextItem);
+      shouldPrewarmBackground = true;
+      return nextItem;
+    }
 
-  // Fallback to alphabetical live category walker if CirrusSearch returned nothing
-  if (!resolved) {
+    // Fallback to alphabetical live category walker if CirrusSearch returned nothing
     if (
       liveQueue[concreteCategory].length === 0 ||
       countDistinctCreators(liveDistractorBank[concreteCategory]) < 10 ||
@@ -1821,23 +1823,18 @@ export async function getNextLiveRoundItem(
         if (fetched.category === 'books') nextItem = await resolveSafeBookCoverItem(fetched);
         else if (fetched.category === 'music') nextItem = await resolveSafeMusicCoverItem(fetched);
         recordSeenWork(nextItem);
-        resolved = nextItem;
-        break;
+        return nextItem;
       }
     }
-  }
 
-  // Last-resort direct fetch before touching stored catalog
-  if (!resolved) {
+    // Last-resort direct fetch before touching stored catalog
     const liveDirect = await fetchLiveRandomItem(concreteCategory, seenSlugs);
     if (liveDirect) {
       shouldPrewarmBackground = true;
-      resolved = liveDirect;
+      return liveDirect;
     }
-  }
 
-  // Emergency offline fallback only if Wikipedia is unreachable
-  if (!resolved) {
+    // Emergency offline fallback only if Wikipedia is unreachable
     const unseenSameCat = CULTURAL_ITEMS.filter(
       it => it.category === concreteCategory && !isWorkSeen(it, seenSlugs)
     );
@@ -1857,25 +1854,65 @@ export async function getNextLiveRoundItem(
     if (fallback.category === 'books') resolvedFallback = await resolveSafeBookCoverItem(fallback);
     else if (fallback.category === 'music') resolvedFallback = await resolveSafeMusicCoverItem(fallback);
     recordSeenWork(resolvedFallback);
-    resolved = resolvedFallback;
+    return resolvedFallback;
+  };
+
+  let bestBackup: CulturalItem | null = null;
+  let bestBackupConfidence = -1;
+  let distractorsPreparedForResolved = false;
+
+  for (let safeTry = 0; safeTry < maxCoverSafetyAttempts; safeTry++) {
+    const candidateItem = await pickNextCandidateItem();
+    seenSlugs.add(candidateItem.wikiSlug);
+
+    let scanResult: Awaited<ReturnType<typeof scanCoverForItem>> = null;
+    if (safeTry === 0 && minUnusedTarget > 0) {
+      const targetKey = toEasyOptionKey(candidateItem.title, candidateItem.creator);
+      const [, scan] = await Promise.all([
+        ensureUnusedLiveDistractors(
+          candidateItem.category,
+          seenSlugs,
+          minUnusedTarget,
+          options?.usedDistractorKeys,
+          targetKey,
+          candidateItem.creator,
+          targetProgress
+        ),
+        scanCoverForItem(candidateItem, 'high'),
+      ]);
+      scanResult = scan;
+      distractorsPreparedForResolved = true;
+    } else {
+      scanResult = await scanCoverForItem(candidateItem, 'high');
+    }
+
+    if (!scanResult || scanResult.isCoverSafeToUse) {
+      resolved = candidateItem;
+      break;
+    }
+
+    distractorsPreparedForResolved = false;
+    if (scanResult.titleConfidence > bestBackupConfidence) {
+      bestBackupConfidence = scanResult.titleConfidence;
+      bestBackup = candidateItem;
+    }
   }
 
-  if (minUnusedTarget > 0) {
+  if (!resolved) {
+    resolved = bestBackup ?? (await pickNextCandidateItem());
+  }
+
+  if (minUnusedTarget > 0 && !distractorsPreparedForResolved) {
     const targetKey = toEasyOptionKey(resolved.title, resolved.creator);
-    await Promise.all([
-      ensureUnusedLiveDistractors(
-        resolved.category,
-        seenSlugs,
-        minUnusedTarget,
-        options?.usedDistractorKeys,
-        targetKey,
-        resolved.creator,
-        targetProgress
-      ),
-      scanCoverForItem(resolved, 'high'),
-    ]);
-  } else {
-    await scanCoverForItem(resolved, 'high');
+    await ensureUnusedLiveDistractors(
+      resolved.category,
+      seenSlugs,
+      minUnusedTarget,
+      options?.usedDistractorKeys,
+      targetKey,
+      resolved.creator,
+      targetProgress
+    );
   }
 
   if (shouldPrewarmBackground) {
@@ -2307,6 +2344,42 @@ export async function buildMultiplayerLiveRoomPool(
     const budget = i === 0 ? 3500 : 1800;
     const resolvedChunk = await Promise.all(chunk.map(it => resolveWithBudget(it, budget)));
     hydratedItems.push(...resolvedChunk);
+  }
+
+  // Skip >50% uncertain covers in Host multiplayer pool by swapping from fetched pool
+  if (typeof document !== 'undefined') {
+    for (let idx = 0; idx < hydratedItems.length; idx++) {
+      const cur = hydratedItems[idx];
+      if (cur.category !== 'music' && cur.category !== 'books') continue;
+
+      const curScan = await scanCoverForItem(cur, 'high');
+      if (!curScan || curScan.isCoverSafeToUse) continue;
+
+      const slotCat = cur.category;
+      let bestItem = cur;
+      let bestConf = curScan.titleConfidence;
+
+      for (let swapTry = 0; swapTry < 3; swapTry++) {
+        const replacementEntry = fetchedPoolByCat[slotCat].find(e => canAcceptItem(e.item, true, true));
+        if (!replacementEntry) break;
+        commitUsedItem(replacementEntry.item);
+        const origRepImg = replacementEntry.item.image;
+        const resolvedRep = await resolveWithBudget(replacementEntry.item, 2500);
+        const repScan = await scanCoverForItem(resolvedRep, 'high');
+        if (!repScan || repScan.isCoverSafeToUse) {
+          bestItem = resolvedRep;
+          origImageById.set(resolvedRep.id, origRepImg);
+          break;
+        }
+        if (repScan.titleConfidence > bestConf) {
+          bestConf = repScan.titleConfidence;
+          bestItem = resolvedRep;
+          origImageById.set(resolvedRep.id, origRepImg);
+        }
+      }
+
+      hydratedItems[idx] = bestItem;
+    }
   }
 
   const manifest: LockedRoundEntry[] = hydratedItems.map(item => {

@@ -44,8 +44,8 @@ export const TIMEGUESSR_DIFFICULTY_PROFILES: Record<Difficulty, TimeguessrDiffic
     partialIdPoints: 750,
     perfectHeal: 12,
     blunderDamage: 35,
-    damageDivisor: 330,
-    minHalfDamage: 10,
+    damageDivisor: 380,
+    minHalfDamage: 0,
   },
   hard: {
     yearHalfLifeK: 3,
@@ -253,7 +253,7 @@ export function evaluateRound(
     );
   }
 
-  const remainingHp = Math.min(100, Math.max(0, currentHp - damageTaken + healed));
+  const remainingHp = Math.max(0, currentHp - damageTaken + healed);
 
   return {
     item,

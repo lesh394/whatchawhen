@@ -225,14 +225,23 @@ export const RoundRevealModal: React.FC<RoundRevealModalProps> = ({
                   <span>💔</span>
                   <span>Took -{damageTaken} HP Damage</span>
                 </>
-              ) : (
+              ) : healed > 0 ? (
                 <>
                   <span>💖</span>
                   <span>Restored +{healed} HP!</span>
                 </>
+              ) : (
+                <>
+                  <span>🛡️</span>
+                  <span>Close! 0 HP Damage</span>
+                </>
               )}
             </div>
-            <div className="font-pixel-title text-[9px] shrink-0">HP: {remainingHp}/100</div>
+            <div className={`font-pixel-title text-[9px] shrink-0 ${
+              remainingHp > 100 ? 'text-amber-300' : ''
+            }`}>
+              HP: {remainingHp}
+            </div>
           </div>
         )}
 

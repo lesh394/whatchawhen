@@ -167,6 +167,8 @@ function makeFallbackResult(): CoverTextMaskResult {
     regionCount: 0,
     maskedAreaRatio: 1,
     usedNeuralDetector: false,
+    titleConfidence: 0,
+    isCoverSafeToUse: false,
   };
 }
 
@@ -360,15 +362,17 @@ export async function scanCoverTextByUrl(
 export async function scanCoverForItem(
   item: CulturalItem | null | undefined,
   priority: 'high' | 'low' = 'high'
-): Promise<void> {
-  if (!item || item.category === 'art' || !item.image) return;
+): Promise<CoverTextMaskResult | null> {
+  if (!item || item.category === 'art' || !item.image || typeof document === 'undefined') {
+    return null;
+  }
   const target: CoverTargetText = {
     title: item.title,
     creator: item.creator,
     ...(item.altTitles ? { altTitles: item.altTitles } : {}),
     ...(item.altCreators ? { altCreators: item.altCreators } : {}),
   };
-  await scanCoverTextByUrl(item.image, priority, target);
+  return scanCoverTextByUrl(item.image, priority, target);
 }
 
 function createDiffusionGrid(
@@ -459,7 +463,7 @@ function createDiffusionGrid(
   const nextG = new Float32Array(gGrid);
   const nextB = new Float32Array(bGrid);
 
-  for (let iter = 0; iter < 24; iter++) {
+  for (let iter = 0; iter < 40; iter++) {
     for (let gy = 0; gy < gridH; gy++) {
       for (let gx = 0; gx < gridW; gx++) {
         const gi = gy * gridW + gx;
@@ -577,8 +581,8 @@ export function renderScannedCoverToCanvas(
   uCtx.drawImage(img, 0, 0, ultraW, ultraH);
   const ultraRgba = uCtx.getImageData(0, 0, ultraW, ultraH).data;
 
-  const mosW = 24;
-  const mosH = Math.max(12, Math.round(mosW * aspect));
+  const mosW = 36;
+  const mosH = Math.max(18, Math.round(mosW * aspect));
   const mosaicCanvas = document.createElement('canvas');
   mosaicCanvas.width = mosW;
   mosaicCanvas.height = mosH;
@@ -597,16 +601,16 @@ export function renderScannedCoverToCanvas(
 
       const gi = gy * gridW + gx;
       const ui = (uy * ultraW + ux) * 4;
-      const shimmer = ((mx + my * 3) % 3 - 1) * 5;
+      const shimmer = ((mx * 7 + my * 13) % 5 - 2) * 2;
 
-      const r = Math.max(0, Math.min(255, Math.round(diffused.r[gi] * 0.74 + ultraRgba[ui] * 0.26 + shimmer)));
+      const r = Math.max(0, Math.min(255, Math.round(diffused.r[gi] * 0.88 + ultraRgba[ui] * 0.12 + shimmer)));
       const g = Math.max(
         0,
-        Math.min(255, Math.round(diffused.g[gi] * 0.74 + ultraRgba[ui + 1] * 0.26 + shimmer))
+        Math.min(255, Math.round(diffused.g[gi] * 0.88 + ultraRgba[ui + 1] * 0.12 + shimmer))
       );
       const b = Math.max(
         0,
-        Math.min(255, Math.round(diffused.b[gi] * 0.74 + ultraRgba[ui + 2] * 0.26 + shimmer))
+        Math.min(255, Math.round(diffused.b[gi] * 0.88 + ultraRgba[ui + 2] * 0.12 + shimmer))
       );
 
       const di = (my * mosW + mx) * 4;
@@ -618,7 +622,7 @@ export function renderScannedCoverToCanvas(
   }
   mCtx.putImageData(mosaicImg, 0, 0);
 
-  // Build silhouette-proof frosted-pixel censored layer at full display resolution (zero ctx.filter dependency)
+  // Build silhouette-proof smooth frosted censored layer at full display resolution (zero ctx.filter dependency)
   const censoredCanvas = document.createElement('canvas');
   censoredCanvas.width = dispW;
   censoredCanvas.height = dispH;
@@ -628,7 +632,7 @@ export function renderScannedCoverToCanvas(
   cCtx.globalAlpha = 1;
   cCtx.imageSmoothingEnabled = true;
   cCtx.drawImage(mosaicCanvas, 0, 0, dispW, dispH);
-  cCtx.globalAlpha = 0.35;
+  cCtx.globalAlpha = 0.15;
   cCtx.imageSmoothingEnabled = false;
   cCtx.drawImage(mosaicCanvas, 0, 0, dispW, dispH);
 
@@ -651,8 +655,8 @@ export function renderScannedCoverToCanvas(
   }
   rmCtx.putImageData(rmData, 0, 0);
 
-  const softW = Math.max(24, Math.round(scan.maskWidth * 0.38));
-  const softH = Math.max(24, Math.round(scan.maskHeight * 0.38));
+  const softW = Math.max(24, Math.round(scan.maskWidth * 0.45));
+  const softH = Math.max(24, Math.round(scan.maskHeight * 0.45));
   const softMaskCanvas = document.createElement('canvas');
   softMaskCanvas.width = softW;
   softMaskCanvas.height = softH;

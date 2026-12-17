@@ -117,9 +117,13 @@ export const Header: React.FC<HeaderProps> = ({
 
             {/* HP in Forever Mode */}
             {gameMode === 'forever' && (
-              <div className="flex items-center gap-1 bg-[#1a0b04] border-2 border-[#542509] px-2 py-0.5 rounded whitespace-nowrap">
-                <span className="text-xs">❤️</span>
-                <span className="font-pixel-title text-[10px] text-rose-300">
+              <div className={`flex items-center gap-1 bg-[#1a0b04] border-2 px-2 py-0.5 rounded whitespace-nowrap ${
+                currentHp > 100 ? 'border-emerald-500/80' : 'border-[#542509]'
+              }`}>
+                <span className="text-xs">{currentHp > 100 ? '💖' : '❤️'}</span>
+                <span className={`font-pixel-title text-[10px] ${
+                  currentHp > 100 ? 'text-emerald-300' : 'text-rose-300'
+                }`}>
                   {currentHp} HP
                 </span>
               </div>
