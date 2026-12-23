@@ -3,6 +3,7 @@ export type Category = WorkCategory | 'everything';
 export type Difficulty = 'easy' | 'normal' | 'hard';
 export type GameMode = 'classic' | 'forever';
 export type GamePhase = 'home' | 'playing' | 'revealing' | 'gameover';
+export type FamiliarityTier = 1 | 2 | 3 | 4;
 
 export interface EasyDistractorMetadata {
   category: WorkCategory;
@@ -34,6 +35,7 @@ export interface CulturalItem {
   altCreators?: string[];
   wikiExtract?: string;
   mpDistractors?: EasyDistractorMetadata[];
+  familiarityTier?: FamiliarityTier;
 }
 
 export interface EasyRoundOptions {

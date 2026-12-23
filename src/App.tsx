@@ -103,6 +103,7 @@ export function App() {
 
   // Anti-Recycle tracker: prevents items from repeating across solo runs & new rooms
   const seenItemIdsRef = useRef<Set<string>>(new Set());
+  const runSeenItemIdsRef = useRef<Set<string>>(new Set());
   const playedQuestionKeysRef = useRef<Set<string>>(new Set());
   const [, setSeenItemIds] = useState<Set<string>>(new Set());
   const isAdvancingRoundRef = useRef<boolean>(false);
@@ -110,18 +111,25 @@ export function App() {
   const trackPlayedItem = (item: CulturalItem) => {
     recordSeenWork(item);
     seenItemIdsRef.current.add(item.id);
+    runSeenItemIdsRef.current.add(item.id);
     if (item.wikiSlug) {
       seenItemIdsRef.current.add(item.wikiSlug);
       seenItemIdsRef.current.add(item.wikiSlug.toLowerCase());
+      runSeenItemIdsRef.current.add(item.wikiSlug);
+      runSeenItemIdsRef.current.add(item.wikiSlug.toLowerCase());
     }
     if (item.wikiPageId && item.wikiPageId > 0) {
       seenItemIdsRef.current.add(`pid:${item.wikiPageId}`);
+      runSeenItemIdsRef.current.add(`pid:${item.wikiPageId}`);
     }
     const imgKey = extractNormalizedImageKey(item.image || item.highResImage);
     if (imgKey) {
       seenItemIdsRef.current.add(imgKey);
+      runSeenItemIdsRef.current.add(imgKey);
     }
-    seenItemIdsRef.current.add(toCanonicalWorkKey(item.category, item.title, item.creator));
+    const workKey = toCanonicalWorkKey(item.category, item.title, item.creator);
+    seenItemIdsRef.current.add(workKey);
+    runSeenItemIdsRef.current.add(workKey);
     playedQuestionKeysRef.current.add(toEasyOptionKey(item.title, item.creator));
     setSeenItemIds(new Set(seenItemIdsRef.current));
   };
@@ -176,8 +184,21 @@ export function App() {
     const manifestEntry = activeChallenge.manifest?.[nextIdx];
     const nextCat = hydratedItem?.category || manifestEntry?.category;
     const nextImg = hydratedItem?.image || manifestEntry?.image;
+    const nextTitle = hydratedItem?.title || manifestEntry?.title || '';
+    const nextCreator = hydratedItem?.creator || manifestEntry?.creator || '';
     if (nextImg && (nextCat === 'music' || nextCat === 'books')) {
-      void scanCoverTextByUrl(nextImg, 'low');
+      void scanCoverTextByUrl(
+        nextImg,
+        'low',
+        nextTitle || nextCreator
+          ? {
+              title: nextTitle,
+              creator: nextCreator,
+              ...(hydratedItem?.altTitles ? { altTitles: hydratedItem.altTitles } : {}),
+              ...(hydratedItem?.altCreators ? { altCreators: hydratedItem.altCreators } : {}),
+            }
+          : undefined
+      );
     }
   }, [gamePhase, roundIndex, activeChallenge]);
 
@@ -327,6 +348,7 @@ export function App() {
           []
         );
       } else {
+        runSeenItemIdsRef.current = new Set();
         const usedDistKeys = new Set(Object.keys(easyUsedCountsRef.current));
         firstItem = await getNextLiveRoundItem(activeCat, seenItemIdsRef.current, {
           minUnusedDistractors: usesTitleChoices(difficulty) ? 10 : 0,
@@ -334,6 +356,8 @@ export function App() {
           difficulty,
           gameMode,
           roundIndex: 0,
+          totalRounds: gameMode === 'classic' ? 5 : undefined,
+          runSeenSlugs: runSeenItemIdsRef.current,
         });
       }
       trackPlayedItem(firstItem);
@@ -565,6 +589,8 @@ export function App() {
               difficulty,
               gameMode,
               roundIndex: nextIndex,
+              totalRounds: gameMode === 'classic' ? 5 : undefined,
+              runSeenSlugs: runSeenItemIdsRef.current,
             });
             trackPlayedItem(nextItem);
             await scanCoverForItem(nextItem, 'high');

@@ -117,7 +117,7 @@ const PixelCoverInner: React.FC<PixelCoverProps> = ({
         }}
       />
 
-      {/* 3. Fallback CSS Blur (only if CORS/network blocks canvas load) */}
+      {/* 3. Banded Frosted Fallback (only if CORS/network blocks canvas pixel read — never blurs whole image) */}
       {hasError && imageUrl && !isCanvasDrawn && (
         <div className="relative w-full h-full flex items-center justify-center overflow-hidden">
           <img
@@ -125,11 +125,9 @@ const PixelCoverInner: React.FC<PixelCoverProps> = ({
             alt={altText}
             decoding="async"
             className="w-full h-full object-contain pointer-events-none select-none"
-            style={{
-              filter: 'blur(10px) contrast(1.1)',
-              imageRendering: 'pixelated',
-            }}
           />
+          <div className="pointer-events-none absolute inset-x-0 top-0 h-[24%] bg-black/25 backdrop-blur-md" />
+          <div className="pointer-events-none absolute inset-x-0 bottom-0 h-[16%] bg-black/25 backdrop-blur-md" />
         </div>
       )}
     </div>

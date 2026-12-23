@@ -1,5 +1,14 @@
-import { Category, WorkCategory, CulturalItem, Difficulty, GameMode, EasyDistractorMetadata } from '../types';
+import { Category, WorkCategory, CulturalItem, Difficulty, FamiliarityTier, GameMode, EasyDistractorMetadata } from '../types';
 import { CULTURAL_ITEMS } from '../data/items';
+import {
+  type TierWeights,
+  getCurveProgress,
+  getRoundTierWeights,
+  sampleTargetTier,
+  deriveFamiliarityTier,
+  getStaticItemFamiliarityTier,
+  tierToSearchProgress,
+} from './difficultyCurve';
 import { resolveSafeBookCoverItem } from './bookCoverResolver';
 import { resolveSafeMusicCoverItem } from './musicCoverResolver';
 import { prewarmCoverTextScanner, scanCoverForItem } from './coverTextScanner';
@@ -30,6 +39,13 @@ import {
 } from './multiplayer';
 
 export { hasNonEnglishTitleMarkers, isNonEnglishAlbum, isTranslatedWork, isForeignBookCoverUrl };
+export {
+  type FamiliarityTier,
+  type TierWeights,
+  getRoundTierWeights,
+  sampleTargetTier,
+  deriveFamiliarityTier,
+};
 
 const USER_AGENT = 'WhatchaWhenGame/3.0 (education@whatchawhen.game; open-source-cultural-game)';
 
@@ -571,6 +587,25 @@ export function isWorkSeen(
   return false;
 }
 
+function isWorkSeenInSet(
+  item: SeenWorkCandidate,
+  seenSet?: ReadonlySet<string>
+): boolean {
+  if (!seenSet || seenSet.size === 0) return false;
+  const slug = (item.wikiSlug || item.slug || '').trim();
+  const slugLower = slug.toLowerCase();
+  const pageId = item.wikiPageId ?? item.pageId;
+  const workKey = toCanonicalWorkKey(item.category, item.title, item.creator);
+  const imgKey = extractNormalizedImageKey(item.image || item.highResImage);
+
+  if (item.id && seenSet.has(item.id)) return true;
+  if (slug && (seenSet.has(slug) || seenSet.has(slugLower))) return true;
+  if (workKey && seenSet.has(workKey)) return true;
+  if (pageId && seenSet.has(`pid:${pageId}`)) return true;
+  if (imgKey && seenSet.has(imgKey)) return true;
+  return false;
+}
+
 export function checkLiveDistractorSeen(entry: EasyDistractorSource): boolean {
   if (!entry.category) return false;
   return isWorkSeen({
@@ -973,18 +1008,73 @@ function pickFromCuratedList(
   };
 }
 
+const ICONIC_ART_MASTER_SLUGS = new Set([
+  'Category:Paintings_by_Leonardo_da_Vinci',
+  'Category:Paintings_by_Vincent_van_Gogh',
+  'Category:Paintings_by_Claude_Monet',
+  'Category:Paintings_by_Pablo_Picasso',
+  'Category:Paintings_by_Rembrandt',
+  'Category:Paintings_by_Salvador_Dalí',
+  'Category:Genre_paintings_by_Johannes_Vermeer',
+  'Category:Paintings_by_Andy_Warhol',
+  'Category:Paintings_by_Gustav_Klimt',
+  'Category:Paintings_by_Edvard_Munch',
+  'Category:Paintings_by_Sandro_Botticelli',
+  'Category:Paintings_by_Edward_Hopper',
+  'Category:Paintings_by_Frida_Kahlo',
+  'Category:Paintings_by_Raphael',
+  'Category:Paintings_by_Caravaggio',
+  'Category:Paintings_by_Édouard_Manet',
+  'Category:Paintings_by_Pierre-Auguste_Renoir',
+  'Category:Paintings_by_Francisco_Goya',
+  'Category:Paintings_by_Hieronymus_Bosch',
+  'Category:Paintings_by_René_Magritte',
+  'Category:Paintings_by_Edgar_Degas',
+  'Category:Paintings_by_Diego_Velázquez',
+]);
+
+const ART_ICONIC_MASTER_CATEGORIES: CuratedWikiCategory[] = ART_MASTER_ARTIST_CATEGORIES.filter(c =>
+  ICONIC_ART_MASTER_SLUGS.has(c.name)
+);
+const ART_OTHER_MASTER_CATEGORIES: CuratedWikiCategory[] = ART_MASTER_ARTIST_CATEGORIES.filter(
+  c => !ICONIC_ART_MASTER_SLUGS.has(c.name)
+);
+
+const BOOK_TIER1_ADAPTED_SLUGS = new Set([
+  'Category:American_novels_adapted_into_films',
+  'Category:British_novels_adapted_into_films',
+]);
+const BOOK_TIER1_ADAPTED_CATEGORIES: CuratedWikiCategory[] = BOOK_ADAPTED_CATEGORIES.filter(c =>
+  BOOK_TIER1_ADAPTED_SLUGS.has(c.name)
+);
+const BOOK_TIER2_ADAPTED_CATEGORIES: CuratedWikiCategory[] = BOOK_ADAPTED_CATEGORIES.filter(
+  c => !BOOK_TIER1_ADAPTED_SLUGS.has(c.name)
+);
+
 function pickCategorySource(
   concreteCategory: WorkCategory,
   rng: () => number,
   preferDiverseArt: boolean = false,
-  progress: number = 0.25
+  progress: number = 0.25,
+  targetTier?: FamiliarityTier
 ): WikiCategorySource {
   const roll = rng();
+  const effectiveTier: FamiliarityTier =
+    targetTier ?? (progress < 0.2 ? 1 : progress < 0.48 ? 2 : progress < 0.78 ? 3 : 4);
 
   if (concreteCategory === 'music') {
-    if (progress < 0.2) {
-      if (roll < 0.45) return pickFromCuratedList(MUSIC_PRESTIGE_CATEGORIES, rng);
+    if (effectiveTier === 1) {
+      if (roll < 0.6) return pickFromCuratedList(MUSIC_PRESTIGE_CATEGORIES, rng);
+      return pickFromCuratedList(MUSIC_LABEL_CATEGORIES, rng);
+    }
+    if (effectiveTier === 2) {
+      if (roll < 0.3) return pickFromCuratedList(MUSIC_PRESTIGE_CATEGORIES, rng);
       if (roll < 0.85) return pickFromCuratedList(MUSIC_LABEL_CATEGORIES, rng);
+      return pickFromCuratedList(MUSIC_STUDIO_PRODUCER_CATEGORIES, rng);
+    }
+    if (effectiveTier === 3) {
+      if (roll < 0.5) return pickFromCuratedList(MUSIC_LABEL_CATEGORIES, rng);
+      if (roll < 0.78) return pickFromCuratedList(MUSIC_STUDIO_PRODUCER_CATEGORIES, rng);
       const year = Math.floor(rng() * (2024 - 1965 + 1)) + 1965;
       return {
         categoryName: `Category:${year}_albums`,
@@ -994,22 +1084,8 @@ function pickCategorySource(
         expectedYear: year,
       };
     }
-    if (progress < 0.55) {
-      if (roll < 0.2) return pickFromCuratedList(MUSIC_PRESTIGE_CATEGORIES, rng);
-      if (roll < 0.65) return pickFromCuratedList(MUSIC_LABEL_CATEGORIES, rng);
-      if (roll < 0.85) return pickFromCuratedList(MUSIC_STUDIO_PRODUCER_CATEGORIES, rng);
-      const year = Math.floor(rng() * (2024 - 1960 + 1)) + 1960;
-      return {
-        categoryName: `Category:${year}_albums`,
-        tier: 'broad',
-        span: year >= 1972 ? 'large' : 'medium',
-        approxSize: year >= 1990 ? 700 : 280,
-        expectedYear: year,
-      };
-    }
-    if (roll < 0.1) return pickFromCuratedList(MUSIC_PRESTIGE_CATEGORIES, rng);
-    if (roll < 0.55) return pickFromCuratedList(MUSIC_LABEL_CATEGORIES, rng);
-    if (roll < 0.75) return pickFromCuratedList(MUSIC_STUDIO_PRODUCER_CATEGORIES, rng);
+    if (roll < 0.35) return pickFromCuratedList(MUSIC_LABEL_CATEGORIES, rng);
+    if (roll < 0.6) return pickFromCuratedList(MUSIC_STUDIO_PRODUCER_CATEGORIES, rng);
     const year = Math.floor(rng() * (2024 - 1958 + 1)) + 1958;
     return {
       categoryName: `Category:${year}_albums`,
@@ -1021,16 +1097,19 @@ function pickCategorySource(
   }
 
   if (concreteCategory === 'books') {
-    if (progress < 0.2) {
-      if (roll < 0.4) return pickFromCuratedList(BOOK_PRESTIGE_CATEGORIES, rng);
-      if (roll < 0.85) return pickFromCuratedList(BOOK_ADAPTED_CATEGORIES, rng);
+    if (effectiveTier === 1) {
+      if (roll < 0.5) return pickFromCuratedList(BOOK_PRESTIGE_CATEGORIES, rng);
+      return pickFromCuratedList(BOOK_TIER1_ADAPTED_CATEGORIES, rng);
+    }
+    if (effectiveTier === 2) {
+      if (roll < 0.25) return pickFromCuratedList(BOOK_PRESTIGE_CATEGORIES, rng);
+      if (roll < 0.78) return pickFromCuratedList(BOOK_ADAPTED_CATEGORIES, rng);
       return pickFromCuratedList(BOOK_GENRE_CATEGORIES, rng);
     }
-    if (progress < 0.55) {
-      if (roll < 0.2) return pickFromCuratedList(BOOK_PRESTIGE_CATEGORIES, rng);
-      if (roll < 0.65) return pickFromCuratedList(BOOK_ADAPTED_CATEGORIES, rng);
-      if (roll < 0.85) return pickFromCuratedList(BOOK_GENRE_CATEGORIES, rng);
-      const year = Math.floor(rng() * (2024 - 1900 + 1)) + 1900;
+    if (effectiveTier === 3) {
+      if (roll < 0.4) return pickFromCuratedList(BOOK_TIER2_ADAPTED_CATEGORIES, rng);
+      if (roll < 0.76) return pickFromCuratedList(BOOK_GENRE_CATEGORIES, rng);
+      const year = Math.floor(rng() * (2024 - 1920 + 1)) + 1920;
       return {
         categoryName: `Category:${year}_English-language_novels`,
         tier: 'broad',
@@ -1039,9 +1118,7 @@ function pickCategorySource(
         expectedYear: year,
       };
     }
-    if (roll < 0.1) return pickFromCuratedList(BOOK_PRESTIGE_CATEGORIES, rng);
-    if (roll < 0.45) return pickFromCuratedList(BOOK_ADAPTED_CATEGORIES, rng);
-    if (roll < 0.7) return pickFromCuratedList(BOOK_GENRE_CATEGORIES, rng);
+    if (roll < 0.45) return pickFromCuratedList(BOOK_GENRE_CATEGORIES, rng);
     const year = Math.floor(rng() * (2024 - 1900 + 1)) + 1900;
     return {
       categoryName: `Category:${year}_English-language_novels`,
@@ -1052,25 +1129,25 @@ function pickCategorySource(
     };
   }
 
-  if (preferDiverseArt) {
+  if (effectiveTier === 1) {
     if (roll < 0.55) return pickFromCuratedList(ART_PREMIER_MUSEUM_CATEGORIES, rng);
-    if (roll < 0.8) return pickFromCuratedList(ART_BROAD_MUSEUM_MOVEMENT_CATEGORIES, rng);
-    return pickFromCuratedList(ART_MASTER_ARTIST_CATEGORIES, rng);
+    return pickFromCuratedList(ART_ICONIC_MASTER_CATEGORIES, rng);
   }
-
-  if (progress < 0.2) {
-    if (roll < 0.5) return pickFromCuratedList(ART_PREMIER_MUSEUM_CATEGORIES, rng);
-    if (roll < 0.9) return pickFromCuratedList(ART_MASTER_ARTIST_CATEGORIES, rng);
-    return pickFromCuratedList(ART_BROAD_MUSEUM_MOVEMENT_CATEGORIES, rng);
-  }
-  if (progress < 0.55) {
+  if (effectiveTier === 2) {
+    if (preferDiverseArt && roll < 0.5) {
+      return pickFromCuratedList(ART_PREMIER_MUSEUM_CATEGORIES, rng);
+    }
     if (roll < 0.4) return pickFromCuratedList(ART_PREMIER_MUSEUM_CATEGORIES, rng);
-    if (roll < 0.75) return pickFromCuratedList(ART_MASTER_ARTIST_CATEGORIES, rng);
+    if (roll < 0.8) return pickFromCuratedList(ART_MASTER_ARTIST_CATEGORIES, rng);
     return pickFromCuratedList(ART_BROAD_MUSEUM_MOVEMENT_CATEGORIES, rng);
   }
-  if (roll < 0.25) return pickFromCuratedList(ART_PREMIER_MUSEUM_CATEGORIES, rng);
-  if (roll < 0.6) return pickFromCuratedList(ART_MASTER_ARTIST_CATEGORIES, rng);
-  return pickFromCuratedList(ART_BROAD_MUSEUM_MOVEMENT_CATEGORIES, rng);
+  if (effectiveTier === 3) {
+    if (roll < 0.42) return pickFromCuratedList(ART_OTHER_MASTER_CATEGORIES, rng);
+    if (roll < 0.85) return pickFromCuratedList(ART_BROAD_MUSEUM_MOVEMENT_CATEGORIES, rng);
+    return pickFromCuratedList(ART_PREMIER_MUSEUM_CATEGORIES, rng);
+  }
+  if (roll < 0.72) return pickFromCuratedList(ART_BROAD_MUSEUM_MOVEMENT_CATEGORIES, rng);
+  return pickFromCuratedList(ART_OTHER_MASTER_CATEGORIES, rng);
 }
 
 function pickSortPrefixParam(
@@ -1267,33 +1344,13 @@ for (const item of CULTURAL_ITEMS) {
   }
 }
 
-const CLASSIC_PROGRESS_PCTS: Record<Difficulty, readonly number[]> = {
-  easy: [0.0, 0.08, 0.18, 0.3, 0.44],
-  normal: [0.1, 0.22, 0.36, 0.52, 0.68],
-  hard: [0.22, 0.38, 0.56, 0.74, 0.92],
-};
-
-const FOREVER_PROGRESS_PARAMS: Record<
-  Difficulty,
-  { start: number; step: number; cap: number }
-> = {
-  easy: { start: 0.0, step: 0.038, cap: 0.82 },
-  normal: { start: 0.1, step: 0.048, cap: 0.92 },
-  hard: { start: 0.22, step: 0.062, cap: 1.0 },
-};
-
 export function getDifficultyProgress(
   difficulty: Difficulty,
   gameMode: GameMode,
-  roundIndex: number
+  roundIndex: number,
+  totalRounds: number = 5
 ): number {
-  const r = Math.max(0, Math.floor(roundIndex));
-  if (gameMode === 'classic') {
-    const curve = CLASSIC_PROGRESS_PCTS[difficulty];
-    return curve[Math.min(r, curve.length - 1)];
-  }
-  const { start, step, cap } = FOREVER_PROGRESS_PARAMS[difficulty];
-  return Math.min(cap, start + r * step);
+  return getCurveProgress(difficulty, gameMode, roundIndex, totalRounds);
 }
 
 export function computeSearchOffset(
@@ -1314,6 +1371,7 @@ export function computeSearchOffset(
 export interface PopularityBatchEntry {
   item: CulturalItem;
   progress: number;
+  tier: FamiliarityTier;
   searchIndex: number; // 1-based popularity rank inside the category slice
   categoryName: string;
 }
@@ -1328,6 +1386,7 @@ export async function fetchPopularityBatch(
     deterministicOnly?: boolean;
     forceZeroOffset?: boolean;
     offsetShift?: number;
+    targetTier?: FamiliarityTier;
   } = {}
 ): Promise<PopularityBatchEntry[]> {
   const deterministicOnly = Boolean(options.deterministicOnly);
@@ -1336,12 +1395,19 @@ export async function fetchPopularityBatch(
     concreteCategory,
     rng,
     Boolean(options.preferDiverseArt),
-    progress
+    progress,
+    options.targetTier
   );
-  const catBare = source.categoryName.replace(/^Category:/i, '');
+  const effectiveProgress = options.targetTier
+    ? tierToSearchProgress(options.targetTier, progress, rng)
+    : progress;
   const rawOffset = options.forceZeroOffset
     ? 0
-    : Math.max(0, computeSearchOffset(source.approxSize, progress, rng) + (options.offsetShift || 0));
+    : Math.max(
+        0,
+        computeSearchOffset(source.approxSize, effectiveProgress, rng) + (options.offsetShift || 0)
+      );
+  const catBare = source.categoryName.replace(/^Category:/i, '');
 
   const buildSearchUrl = (offset: number) => {
     const propList = deterministicOnly
@@ -1387,6 +1453,19 @@ export async function fetchPopularityBatch(
     );
     if (!item) continue;
 
+    const searchIndex = typeof p.index === 'number' && p.index > 0 ? p.index : usedOffset + i + 1;
+    const pageLength = typeof p.length === 'number' && Number.isFinite(p.length) ? p.length : 0;
+    const pv7 = deterministicOnly ? 0 : extractPageviews7(p);
+    const tier = deriveFamiliarityTier({
+      category: concreteCategory,
+      pageviews7d: pv7,
+      pageLength,
+      searchIndex,
+      sourceTier: source.tier,
+      deterministicOnly,
+    });
+    item.familiarityTier = tier;
+
     if (addToDistractorBank) {
       pushToDistractorBank(item);
     }
@@ -1394,7 +1473,8 @@ export async function fetchPopularityBatch(
     parsed.push({
       item,
       progress,
-      searchIndex: typeof p.index === 'number' && p.index > 0 ? p.index : usedOffset + i + 1,
+      tier,
+      searchIndex,
       categoryName: source.categoryName,
     });
   }
@@ -1402,14 +1482,35 @@ export async function fetchPopularityBatch(
   return parsed;
 }
 
-function pickFromPopularityEntries<T extends { item: CulturalItem; searchIndex: number }>(
+function pickFromPopularityEntries<
+  T extends { item: CulturalItem; searchIndex: number; tier?: FamiliarityTier },
+>(
   entries: readonly T[],
   progress: number,
-  rng: () => number = Math.random
+  rng: () => number = Math.random,
+  targetTier?: FamiliarityTier
 ): T | null {
   if (entries.length === 0) return null;
-  const sorted = [...entries].sort((a, b) => a.searchIndex - b.searchIndex);
-  const poolWidth = progress < 0.15 ? Math.min(4, sorted.length) : Math.min(10, sorted.length);
+
+  let pool: readonly T[] = entries;
+  if (targetTier) {
+    const exact = entries.filter(e => (e.tier ?? e.item.familiarityTier) === targetTier);
+    if (exact.length > 0) {
+      pool = exact;
+    } else {
+      const adjacent = entries.filter(
+        e => Math.abs((e.tier ?? e.item.familiarityTier ?? targetTier) - targetTier) === 1
+      );
+      if (adjacent.length > 0) {
+        pool = adjacent;
+      }
+    }
+  }
+
+  const sorted = [...pool].sort((a, b) => a.searchIndex - b.searchIndex);
+  // Randomize across a healthy top window so early rounds are iconic AND varied every run
+  const poolWidth =
+    targetTier === 1 || progress < 0.15 ? Math.min(8, sorted.length) : Math.min(12, sorted.length);
   return sorted[Math.floor(rng() * poolWidth)];
 }
 
@@ -1625,6 +1726,8 @@ export interface LiveRoundFetchOptions {
   difficulty?: Difficulty;
   gameMode?: GameMode;
   roundIndex?: number;
+  totalRounds?: number;
+  runSeenSlugs?: ReadonlySet<string>;
 }
 
 const popularityPool: Record<WorkCategory, PopularityBatchEntry[]> = {
@@ -1738,7 +1841,22 @@ export async function getNextLiveRoundItem(
   const difficulty = options?.difficulty ?? 'normal';
   const gameMode = options?.gameMode ?? 'classic';
   const roundIndex = options?.roundIndex ?? 0;
-  const targetProgress = getDifficultyProgress(difficulty, gameMode, roundIndex);
+  const totalRounds = options?.totalRounds ?? (gameMode === 'classic' ? 5 : 999);
+  const runSeenSlugs = options?.runSeenSlugs;
+  const targetProgress = getDifficultyProgress(difficulty, gameMode, roundIndex, totalRounds);
+  const tierWeights = getRoundTierWeights(difficulty, gameMode, roundIndex, totalRounds);
+  const targetTier = sampleTargetTier(tierWeights, Math.random);
+
+  const isBlockedInRun = (item: SeenWorkCandidate): boolean =>
+    runSeenSlugs ? isWorkSeenInSet(item, runSeenSlugs) : isWorkSeen(item, seenSlugs);
+
+  const staticTierCache = new Map<string, FamiliarityTier>();
+  for (const wCat of WORK_CATEGORIES) {
+    const catList = CULTURAL_ITEMS.filter(it => it.category === wCat);
+    catList.forEach((it, idx) => {
+      staticTierCache.set(it.id, getStaticItemFamiliarityTier(idx, catList.length));
+    });
+  }
 
   let resolved: CulturalItem | null = null;
   let shouldPrewarmBackground = false;
@@ -1747,17 +1865,20 @@ export async function getNextLiveRoundItem(
 
   const pickNextCandidateItem = async (): Promise<CulturalItem> => {
     popularityPool[concreteCategory] = popularityPool[concreteCategory].filter(
-      entry => !isWorkSeen(entry.item, seenSlugs)
+      entry => !isBlockedInRun(entry.item)
     );
     liveQueue[concreteCategory] = liveQueue[concreteCategory].filter(
-      it => !isWorkSeen(it, seenSlugs)
+      it => !isBlockedInRun(it)
     );
 
-    const pickCachedMatchingProgress = (): CulturalItem | null => {
-      const matching = popularityPool[concreteCategory].filter(
-        e => Math.abs(e.progress - targetProgress) <= 0.1 && !isWorkSeen(e.item, seenSlugs)
+    const pickCachedMatchingTier = (allowCrossSessionSeen: boolean): CulturalItem | null => {
+      const eligible = popularityPool[concreteCategory].filter(e =>
+        allowCrossSessionSeen ? !isBlockedInRun(e.item) : !isWorkSeen(e.item, seenSlugs)
       );
-      const chosenEntry = pickFromPopularityEntries(matching, targetProgress, Math.random);
+      const inBand = eligible.filter(
+        e => e.tier === targetTier || Math.abs(e.progress - targetProgress) <= 0.14
+      );
+      const chosenEntry = pickFromPopularityEntries(inBand, targetProgress, Math.random, targetTier);
       if (!chosenEntry) return null;
       popularityPool[concreteCategory] = popularityPool[concreteCategory].filter(
         e => e.item.wikiSlug.toLowerCase() !== chosenEntry.item.wikiSlug.toLowerCase()
@@ -1765,20 +1886,23 @@ export async function getNextLiveRoundItem(
       return chosenEntry.item;
     };
 
-    let candidate = pickCachedMatchingProgress();
+    let candidate = pickCachedMatchingTier(false);
 
     if (!candidate) {
       for (let attempt = 0; attempt < 4 && !candidate; attempt++) {
         const batch = await fetchPopularityBatch(concreteCategory, targetProgress, Math.random, {
           preferDiverseArt: concreteCategory === 'art' && roundIndex > 0,
           addToDistractorBank: true,
-          forceZeroOffset: attempt >= 3,
+          forceZeroOffset: attempt >= 3 && targetTier <= 2,
           offsetShift: attempt === 1 ? 12 : attempt === 2 ? -12 : 0,
+          targetTier,
         });
         if (batch.length > 0) {
           storePopularityPoolEntries(concreteCategory, batch);
           const unseenBatch = batch.filter(e => !isWorkSeen(e.item, seenSlugs));
-          const picked = pickFromPopularityEntries(unseenBatch, targetProgress, Math.random);
+          const poolBatch =
+            unseenBatch.length > 0 ? unseenBatch : batch.filter(e => !isBlockedInRun(e.item));
+          const picked = pickFromPopularityEntries(poolBatch, targetProgress, Math.random, targetTier);
           if (picked) {
             popularityPool[concreteCategory] = popularityPool[concreteCategory].filter(
               e => e.item.wikiSlug.toLowerCase() !== picked.item.wikiSlug.toLowerCase()
@@ -1789,11 +1913,16 @@ export async function getNextLiveRoundItem(
       }
     }
 
+    // If cross-session localStorage history exhausted Tier 1/2 iconic works, allow ones unseen in THIS run
+    if (!candidate) {
+      candidate = pickCachedMatchingTier(true);
+    }
+
     if (candidate) {
       recordSeenWork(candidate);
-      let nextItem = candidate;
-      if (candidate.category === 'books') nextItem = await resolveSafeBookCoverItem(candidate);
-      else if (candidate.category === 'music') nextItem = await resolveSafeMusicCoverItem(candidate);
+      let nextItem: CulturalItem = { ...candidate, familiarityTier: candidate.familiarityTier ?? targetTier };
+      if (candidate.category === 'books') nextItem = await resolveSafeBookCoverItem(nextItem);
+      else if (candidate.category === 'music') nextItem = await resolveSafeMusicCoverItem(nextItem);
       recordSeenWork(nextItem);
       shouldPrewarmBackground = true;
       return nextItem;
@@ -1810,7 +1939,7 @@ export async function getNextLiveRoundItem(
 
     while (liveQueue[concreteCategory].length > 0) {
       const fetched = liveQueue[concreteCategory].shift()!;
-      if (!isWorkSeen(fetched, seenSlugs)) {
+      if (!isBlockedInRun(fetched)) {
         recordSeenWork(fetched);
         if (
           liveQueue[concreteCategory].length < 4 ||
@@ -1819,9 +1948,9 @@ export async function getNextLiveRoundItem(
         ) {
           shouldPrewarmBackground = true;
         }
-        let nextItem = fetched;
-        if (fetched.category === 'books') nextItem = await resolveSafeBookCoverItem(fetched);
-        else if (fetched.category === 'music') nextItem = await resolveSafeMusicCoverItem(fetched);
+        let nextItem: CulturalItem = { ...fetched, familiarityTier: fetched.familiarityTier ?? targetTier };
+        if (fetched.category === 'books') nextItem = await resolveSafeBookCoverItem(nextItem);
+        else if (fetched.category === 'music') nextItem = await resolveSafeMusicCoverItem(nextItem);
         recordSeenWork(nextItem);
         return nextItem;
       }
@@ -1829,30 +1958,33 @@ export async function getNextLiveRoundItem(
 
     // Last-resort direct fetch before touching stored catalog
     const liveDirect = await fetchLiveRandomItem(concreteCategory, seenSlugs);
-    if (liveDirect) {
+    if (liveDirect && !isBlockedInRun(liveDirect)) {
       shouldPrewarmBackground = true;
-      return liveDirect;
+      return { ...liveDirect, familiarityTier: liveDirect.familiarityTier ?? targetTier };
     }
 
-    // Emergency offline fallback only if Wikipedia is unreachable
-    const unseenSameCat = CULTURAL_ITEMS.filter(
-      it => it.category === concreteCategory && !isWorkSeen(it, seenSlugs)
+    // Emergency offline fallback sorted by closest FamiliarityTier, strictly avoiding current-run repeats
+    const sameCat = CULTURAL_ITEMS.filter(it => it.category === concreteCategory);
+    const unseenSameCatSession = sameCat.filter(it => !isWorkSeen(it, seenSlugs));
+    const unseenSameCatRun = sameCat.filter(it => !isBlockedInRun(it));
+    const basePool =
+      unseenSameCatSession.length > 0
+        ? unseenSameCatSession
+        : unseenSameCatRun.length > 0
+        ? unseenSameCatRun
+        : sameCat;
+    const tierMatches = basePool.filter(
+      it => Math.abs((staticTierCache.get(it.id) ?? 2) - targetTier) <= 1
     );
-    const unseenAnyCat =
-      category === 'everything'
-        ? CULTURAL_ITEMS.filter(it => !isWorkSeen(it, seenSlugs))
-        : [];
-    const pool =
-      unseenSameCat.length > 0
-        ? unseenSameCat
-        : unseenAnyCat.length > 0
-        ? unseenAnyCat
-        : CULTURAL_ITEMS.filter(it => it.category === concreteCategory);
+    const pool = tierMatches.length > 0 ? tierMatches : basePool;
     const fallback = pool[Math.floor(Math.random() * pool.length)];
 
-    let resolvedFallback = fallback;
-    if (fallback.category === 'books') resolvedFallback = await resolveSafeBookCoverItem(fallback);
-    else if (fallback.category === 'music') resolvedFallback = await resolveSafeMusicCoverItem(fallback);
+    let resolvedFallback: CulturalItem = {
+      ...fallback,
+      familiarityTier: staticTierCache.get(fallback.id) ?? targetTier,
+    };
+    if (fallback.category === 'books') resolvedFallback = await resolveSafeBookCoverItem(resolvedFallback);
+    else if (fallback.category === 'music') resolvedFallback = await resolveSafeMusicCoverItem(resolvedFallback);
     recordSeenWork(resolvedFallback);
     return resolvedFallback;
   };
@@ -2137,12 +2269,14 @@ export async function buildMultiplayerLiveRoomPool(
   const pullPopularityForCat = async (
     workCat: WorkCategory,
     progress: number,
-    forceZeroOffset: boolean = false
+    forceZeroOffset: boolean = false,
+    targetTier?: FamiliarityTier
   ) => {
     const batch = await fetchPopularityBatch(workCat, progress, Math.random, {
       preferDiverseArt: true,
       addToDistractorBank: false,
       forceZeroOffset,
+      targetTier,
     });
     for (const entry of batch) {
       const sL = entry.item.wikiSlug.toLowerCase();
@@ -2153,37 +2287,39 @@ export async function buildMultiplayerLiveRoomPool(
     }
   };
 
-  // Pick each round R1..R5 / R1..R10 in progressive CirrusSearch popularity order
+  // Pick each round R1..R5 / R1..R10 using the 4-tier progressive familiarity curve
   const rawRoundItems: CulturalItem[] = [];
   const roundCounts: Record<WorkCategory, number> = { music: 0, books: 0, art: 0 };
 
   for (let r = 0; r < roundCategories.length; r++) {
     const workCat = roundCategories[r];
-    const slotProgress = getDifficultyProgress(difficulty, gameMode, r);
+    const slotProgress = getDifficultyProgress(difficulty, gameMode, r, targetRoundCount);
+    const slotWeights = getRoundTierWeights(difficulty, gameMode, r, targetRoundCount);
+    const slotTier = sampleTargetTier(slotWeights, Math.random);
 
-    const findBestInPool = (targetP: number): CulturalItem | null => {
+    const findBestInPool = (targetP: number, targetT: FamiliarityTier): CulturalItem | null => {
       const matching = fetchedPoolByCat[workCat].filter(
-        e => Math.abs(e.progress - targetP) <= 0.08 && canAcceptItem(e.item, false, false)
+        e =>
+          (e.tier === targetT || Math.abs(e.progress - targetP) <= 0.12) &&
+          canAcceptItem(e.item, false, false)
       );
       const fallbackSeen =
         matching.length > 0
           ? matching
-          : fetchedPoolByCat[workCat].filter(
-              e => Math.abs(e.progress - targetP) <= 0.14 && canAcceptItem(e.item, true, true)
-            );
+          : fetchedPoolByCat[workCat].filter(e => canAcceptItem(e.item, true, true));
       if (fallbackSeen.length === 0) return null;
       const freshCreator = fallbackSeen.filter(
         e => (creatorCounts.get(e.item.creator.trim().toLowerCase()) || 0) === 0
       );
       const candidates = freshCreator.length > 0 ? freshCreator : fallbackSeen;
-      return pickFromPopularityEntries(candidates, targetP, Math.random)?.item || null;
+      return pickFromPopularityEntries(candidates, targetP, Math.random, targetT)?.item || null;
     };
 
-    let chosen = findBestInPool(slotProgress);
+    let chosen = findBestInPool(slotProgress, slotTier);
     if (!chosen) {
       for (let attempt = 0; attempt < 3 && !chosen; attempt++) {
-        await pullPopularityForCat(workCat, slotProgress, attempt >= 2);
-        chosen = findBestInPool(slotProgress);
+        await pullPopularityForCat(workCat, slotProgress, attempt >= 2 && slotTier <= 2, slotTier);
+        chosen = findBestInPool(slotProgress, slotTier);
       }
     }
 
@@ -2200,11 +2336,11 @@ export async function buildMultiplayerLiveRoomPool(
       }
     }
 
-    if (chosen) {
-      commitUsedItem(chosen);
-      rawRoundItems.push(chosen);
-      roundCounts[chosen.category]++;
-    }
+          if (chosen) {
+            commitUsedItem(chosen);
+            rawRoundItems.push({ ...chosen, familiarityTier: chosen.familiarityTier ?? slotTier });
+            roundCounts[chosen.category]++;
+          }
   }
 
   // Stock distractors from a matching popularity range so Easy & Normal choices fit the level difficulty
@@ -2218,12 +2354,12 @@ export async function buildMultiplayerLiveRoomPool(
     const availableCount = fetchedPoolByCat[workCat].filter(e =>
       canAcceptItem(e.item, true, false)
     ).length;
-    if (availableCount < desiredFromCat) {
-      await pullPopularityForCat(workCat, midProgress, false);
-    }
-  }
+            if (availableCount < desiredFromCat) {
+              await pullPopularityForCat(workCat, midProgress, false);
+            }
+          }
 
-  const rawDistractorItems: CulturalItem[] = [];
+          const rawDistractorItems: CulturalItem[] = [];
   const distractorCounts: Record<WorkCategory, number> = { music: 0, books: 0, art: 0 };
 
   while (rawDistractorItems.length < targetDistractorCount) {
@@ -2244,6 +2380,7 @@ export async function buildMultiplayerLiveRoomPool(
             fetchedPoolByCat[workCat].push({
               item: it,
               progress: 0.5,
+              tier: it.familiarityTier ?? 2,
               searchIndex: 999,
               categoryName: '',
             });
@@ -3025,39 +3162,55 @@ async function resolveChallengeRoundSingle(
     for (let probe = 0; probe < 28; probe++) {
       const probeRng = createSeededRng(`${challengeSeed}:live:${category}:${roundIndex}:p${probe}`);
       const concreteCategory = pickConcreteCategory(category, probeRng);
-      const slotProgress = getDifficultyProgress(
-        challenge.difficulty,
-        challenge.gameMode,
-        roundIndex
-      );
-
-      if (probe < 18) {
-        const popBatch = await fetchPopularityBatch(concreteCategory, slotProgress, probeRng, {
-          preferDiverseArt: probe < 12,
-          addToDistractorBank: false,
-          deterministicOnly: true,
-          forceZeroOffset: probe >= 14,
-        });
-        const eligible = popBatch
-          .filter(e => !isExcludedItem(e.item))
-          .sort(
-            (a, b) =>
-              a.searchIndex - b.searchIndex || a.item.wikiSlug.localeCompare(b.item.wikiSlug)
+          const slotProgress = getDifficultyProgress(
+            challenge.difficulty,
+            challenge.gameMode,
+            roundIndex
           );
-        const topWidth = slotProgress < 0.15 ? 4 : 10;
-        const poolSlice = eligible.slice(0, Math.min(topWidth, eligible.length));
-        if (poolSlice.length > 0) {
-          const ordered = seededShuffle(poolSlice, probeRng);
-          const chosen = ordered[0].item;
-          baseItem = {
-            ...chosen,
-            id: `ch-${challengeSeed}-${roundIndex}-${chosen.wikiSlug}`,
-            altCoverApplied: true,
-          };
-          break;
-        }
-      } else {
-        const source = pickCategorySource(concreteCategory, probeRng, probe < 22, slotProgress);
+          const slotWeights = getRoundTierWeights(
+            challenge.difficulty,
+            challenge.gameMode,
+            roundIndex
+          );
+          const slotTier = sampleTargetTier(slotWeights, probeRng);
+
+          if (probe < 18) {
+            const popBatch = await fetchPopularityBatch(concreteCategory, slotProgress, probeRng, {
+              preferDiverseArt: probe < 12,
+              addToDistractorBank: false,
+              deterministicOnly: true,
+              forceZeroOffset: probe >= 14 && slotTier <= 2,
+              targetTier: slotTier,
+            });
+            const eligible = popBatch
+              .filter(e => !isExcludedItem(e.item))
+              .sort(
+                (a, b) =>
+                  Math.abs(a.tier - slotTier) - Math.abs(b.tier - slotTier) ||
+                  a.searchIndex - b.searchIndex ||
+                  a.item.wikiSlug.localeCompare(b.item.wikiSlug)
+              );
+            const topWidth = slotTier === 1 ? 8 : 12;
+            const poolSlice = eligible.slice(0, Math.min(topWidth, eligible.length));
+            if (poolSlice.length > 0) {
+              const ordered = seededShuffle(poolSlice, probeRng);
+              const chosen = ordered[0].item;
+              baseItem = {
+                ...chosen,
+                id: `ch-${challengeSeed}-${roundIndex}-${chosen.wikiSlug}`,
+                altCoverApplied: true,
+                familiarityTier: chosen.familiarityTier ?? slotTier,
+              };
+              break;
+            }
+          } else {
+            const source = pickCategorySource(
+              concreteCategory,
+              probeRng,
+              probe < 22,
+              slotProgress,
+              slotTier
+            );
         const forceNoPrefix = probe >= 24;
         const prefixMode = probe >= 20 ? 'letter' : 'auto';
         const prefixParam = pickSortPrefixParam(source, probeRng, forceNoPrefix, prefixMode);

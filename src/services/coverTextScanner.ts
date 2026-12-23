@@ -2,6 +2,7 @@ import { CulturalItem } from '../types';
 import {
   type CoverTargetText,
   type CoverTextMaskResult,
+  createBandedTitleFallbackMask,
   detectCoverTextMaskCore,
 } from './coverTextDetectorCore';
 
@@ -160,12 +161,20 @@ export function getCachedCoverTextMask(
 }
 
 function makeFallbackResult(): CoverTextMaskResult {
+  const maskWidth = 120;
+  const maskHeight = 120;
+  const mask = createBandedTitleFallbackMask(maskWidth, maskHeight);
+  let maskedPx = 0;
+  for (let i = 0; i < mask.length; i++) {
+    if (mask[i]) maskedPx++;
+  }
   return {
-    mode: 'fallback-full',
-    maskWidth: 34,
-    maskHeight: 34,
-    regionCount: 0,
-    maskedAreaRatio: 1,
+    mode: 'fallback-banded',
+    maskWidth,
+    maskHeight,
+    mask,
+    regionCount: 2,
+    maskedAreaRatio: maskedPx / (maskWidth * maskHeight),
     usedNeuralDetector: false,
     titleConfidence: 0,
     isCoverSafeToUse: false,
@@ -530,22 +539,10 @@ export function renderScannedCoverToCanvas(
   scan: CoverTextMaskResult,
   fallbackPixelWidth = 34
 ): 'selective' | 'pixelated' {
+  void fallbackPixelWidth;
   const natW = Math.max(1, img.naturalWidth || 360);
   const natH = Math.max(1, img.naturalHeight || 360);
   const aspect = natH / natW;
-
-  if (scan.mode === 'fallback-full') {
-    const lowW = Math.max(8, fallbackPixelWidth);
-    const lowH = Math.max(1, Math.round(lowW * aspect));
-    canvas.width = lowW;
-    canvas.height = lowH;
-    const ctx = canvas.getContext('2d');
-    if (ctx) {
-      ctx.imageSmoothingEnabled = false;
-      ctx.drawImage(img, 0, 0, lowW, lowH);
-    }
-    return 'pixelated';
-  }
 
   const dispW = Math.min(480, Math.max(240, natW));
   const dispH = Math.max(1, Math.round(dispW * aspect));
