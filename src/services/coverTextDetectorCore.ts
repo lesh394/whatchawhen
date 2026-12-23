@@ -972,10 +972,10 @@ function countOrderedSubsequenceChars(needle: string, haystack: string): number 
 
 interface TargetProfile {
   titleContentTokens: string[];
-  creatorOnlyTokens: string[];
+  creatorContentTokens: string[];
   titleStopwords: Set<string>;
   compactTitleTargets: string[];
-  compactCreatorOnlyTargets: string[];
+  compactCreatorTargets: string[];
 }
 
 function buildTargetProfile(target: CoverTargetText): TargetProfile {
@@ -989,8 +989,8 @@ function buildTargetProfile(target: CoverTargetText): TargetProfile {
   const titleContentSet = new Set<string>();
   const titleStopwords = new Set<string>();
   const compactTitleSet = new Set<string>();
-  const creatorTokenSet = new Set<string>();
-  const compactCreatorOnlySet = new Set<string>();
+  const creatorContentSet = new Set<string>();
+  const compactCreatorSet = new Set<string>();
 
   for (const rt of rawTitles) {
     const norm = normalizeAsciiAlphaNum(rt);
@@ -1017,23 +1017,25 @@ function buildTargetProfile(target: CoverTargetText): TargetProfile {
     const nonStop = tokens.filter((t) => !TITLE_STOPWORDS.has(t) && t !== 'and');
     const chosen = nonStop.length > 0 ? nonStop : tokens;
     for (const t of chosen) {
-      // Only treat creator tokens as non-targets if they are NOT part of the work's title (keeps self-titled works masked!)
-      if (!titleContentSet.has(t)) {
-        creatorTokenSet.add(t);
-      }
+      creatorContentSet.add(t);
     }
     const compact = norm.replace(/\s+/g, '');
-    if (compact.length >= 6 && !compactTitleSet.has(compact)) {
-      compactCreatorOnlySet.add(compact);
+    if (compact.length >= 6) {
+      compactCreatorSet.add(compact);
     }
+  }
+
+  // Allow standalone "BY" adjacent to a matched artist/author name to be promoted via stopword proximity
+  if (creatorContentSet.size > 0) {
+    titleStopwords.add('by');
   }
 
   return {
     titleContentTokens: Array.from(titleContentSet),
-    creatorOnlyTokens: Array.from(creatorTokenSet),
+    creatorContentTokens: Array.from(creatorContentSet),
     titleStopwords,
     compactTitleTargets: Array.from(compactTitleSet),
-    compactCreatorOnlyTargets: Array.from(compactCreatorOnlySet),
+    compactCreatorTargets: Array.from(compactCreatorSet),
   };
 }
 
@@ -1109,9 +1111,8 @@ function normalizeCursiveBigrams(s: string): string {
 }
 
 /**
- * Classifies recognized OCR text strictly against the work's TITLE ONLY.
- * Artist/author names (unless part of a self-titled work), subtitles, watermarks,
- * publisher logos, and packaging labels are explicitly classified as 'non-target'.
+ * Classifies recognized OCR text against both the work's TITLE and ARTIST/AUTHOR (`creator`).
+ * Subtitles, taglines, watermarks, publisher logos, and packaging labels remain 'non-target'.
  */
 export function matchOcrToTarget(
   rawOcrText: string,
@@ -1137,7 +1138,9 @@ export function matchOcrToTarget(
   const cursiveCompact = cursiveNorm.replace(/\s+/g, '');
 
   const matchedTitleTokens: string[] = [];
+  const matchedCreatorTokens: string[] = [];
   let bestTitleScore = 0;
+  let bestCreatorScore = 0;
 
   const evalToken = (tok: string): number => {
     const isNum = /^\d+$/.test(tok);
@@ -1159,7 +1162,15 @@ export function matchOcrToTarget(
     }
   }
 
-  // Full-line distressed compact TITLE match (e.g., "THERNCLMBS" -> "thekingoflimbs")
+  for (const tok of profile.creatorContentTokens) {
+    const score = evalToken(tok);
+    if (score > 0) {
+      matchedCreatorTokens.push(tok);
+      bestCreatorScore = Math.max(bestCreatorScore, score);
+    }
+  }
+
+  // Full-line distressed compact TITLE / CREATOR match (e.g., "THERNCLMBS" -> "thekingoflimbs")
   if (ocrConf >= 0.6 && cleanCompact.length >= 5) {
     const isBoiler = BOILERPLATE_PHRASES.some((bp) => cleanCompact.includes(bp.replace(/\s+/g, '')));
     if (!isBoiler) {
@@ -1177,32 +1188,31 @@ export function matchOcrToTarget(
           }
         }
       }
+      for (const compact of profile.compactCreatorTargets) {
+        const lcs = lcsLength(cleanCompact, compact);
+        const lcsRatio = lcs / compact.length;
+        const dist = ocrWeightedDistance(cleanCompact, compact);
+        const sim = 1 - dist / Math.max(cleanCompact.length, compact.length);
+        const minSim = compact.length >= 8 ? 0.56 : 0.61;
+        const minLcs = compact.length >= 8 ? 0.55 : 0.52;
+        if (sim >= minSim && lcsRatio >= minLcs) {
+          bestCreatorScore = Math.max(bestCreatorScore, sim);
+          if (matchedCreatorTokens.length === 0) {
+            matchedCreatorTokens.push(...profile.creatorContentTokens);
+          }
+        }
+      }
     }
   }
 
-  // Reject boxes that match ONLY artist/author name (never blur non-title creator names!)
-  if (matchedTitleTokens.length === 0) {
-    const matchesCreatorOnlyToken = profile.creatorOnlyTokens.some((tok) => evalToken(tok) > 0);
-    const matchesCreatorCompact =
-      cleanCompact.length >= 5 &&
-      profile.compactCreatorOnlyTargets.some((compact) => {
-        const lcsRatio = lcsLength(cleanCompact, compact) / compact.length;
-        const sim = 1 - ocrWeightedDistance(cleanCompact, compact) / Math.max(cleanCompact.length, compact.length);
-        return sim >= 0.56 && lcsRatio >= 0.55;
-      });
-    if (matchesCreatorOnlyToken || matchesCreatorCompact) {
-      return { kind: 'non-target', matchedRole: null, matchedTokens: [], matchScore: 0 };
-    }
-  }
-
-  // Guard against boxes that match BOTH title and boilerplate unless title is dominant
-  if (matchedTitleTokens.length > 0) {
-    const uniqueMatched = Array.from(new Set(matchedTitleTokens));
+  if (matchedTitleTokens.length > 0 || matchedCreatorTokens.length > 0) {
+    const hasTitle = matchedTitleTokens.length > 0;
+    const hasCreator = matchedCreatorTokens.length > 0;
     return {
       kind: 'match',
-      matchedRole: 'title',
-      matchedTokens: uniqueMatched,
-      matchScore: clamp(bestTitleScore, 0.5, 1),
+      matchedRole: hasTitle && hasCreator ? 'both' : hasTitle ? 'title' : 'creator',
+      matchedTokens: Array.from(new Set([...matchedTitleTokens, ...matchedCreatorTokens])),
+      matchScore: clamp(Math.max(bestTitleScore, bestCreatorScore), 0.5, 1),
     };
   }
 
@@ -2358,12 +2368,14 @@ export async function detectCoverTextMaskCore(
     usedTextRecognizer = true;
     const targetProfile = buildTargetProfile(targetText);
     const matchedTitleSet = new Set<string>();
+    const matchedCreatorSet = new Set<string>();
     const allCandidates: CandidateBox[] = [];
 
     const registerMatchCoverage = (m: OcrMatchResult) => {
       if (m.kind !== 'match') return;
       for (const tok of m.matchedTokens) {
         if (targetProfile.titleContentTokens.includes(tok)) matchedTitleSet.add(tok);
+        if (targetProfile.creatorContentTokens.includes(tok)) matchedCreatorSet.add(tok);
       }
     };
 
@@ -2375,6 +2387,13 @@ export async function detectCoverTextMaskCore(
     const isTitleSatisfied = (): boolean =>
       targetProfile.titleContentTokens.length === 0 ||
       matchedTitleSet.size >= requiredTitleTokens;
+
+    const isCreatorSatisfied = (): boolean =>
+      targetProfile.creatorContentTokens.length === 0 ||
+      matchedCreatorSet.size >= 1;
+
+    const isCoverageSatisfied = (): boolean =>
+      isTitleSatisfied() && isCreatorSatisfied();
 
     const evaluateCandidateWithView = async (
       cand: CandidateBox,
@@ -2559,7 +2578,7 @@ export async function detectCoverTextMaskCore(
     }
 
     // --- Tier B: Coarser scales (224/128) + Handwritten / Stylized / Sideways / Tilted views ---
-    if (!isTitleSatisfied()) {
+    if (!isCoverageSatisfied()) {
       const maxDim = Math.max(maskW, maskH);
       const s224 = computeDbNetTargetSize(srcW, srcH, 224, 1.0);
       const s128 = computeDbNetTargetSize(srcW, srcH, 128, 1.0);
@@ -2726,9 +2745,9 @@ export async function detectCoverTextMaskCore(
 
       for (const spec of tierBSpecs) {
         if (spec.enabled === false) continue;
-        if (isTitleSatisfied()) break;
+        if (isCoverageSatisfied()) break;
 
-        const tokensBeforePass = new Set<string>(matchedTitleSet);
+        const tokensBeforePass = new Set<string>([...matchedTitleSet, ...matchedCreatorSet]);
         const view = spec.buildView();
         const tensor = rgbaToPaddleBgrChw(view.rgba, view.width, view.height);
         const prob = await runDbNet(tensor, view.height, view.width);
@@ -2916,8 +2935,8 @@ export async function detectCoverTextMaskCore(
       }
     }
 
-    // Also evaluate heuristic glyph blocks through the recognizer ONLY if title is still missing
-    if (!isTitleSatisfied()) {
+    // Also evaluate heuristic glyph blocks through the recognizer ONLY if title or creator is still missing
+    if (!isCoverageSatisfied()) {
       const heuristicBoxes = detectHeuristicGlyphBoxes(rgba, srcW, srcH, maskW, maskH);
       for (const hBox of heuristicBoxes) {
         const alreadyCovered = allCandidates.some(
@@ -3140,7 +3159,7 @@ export async function detectCoverTextMaskCore(
         (c) => c.match.kind === 'non-target' && c.recConf >= 0.72
       );
       titleConfidence = allCleanNonTarget && !hasUnreadable ? 0.95 : 0.25;
-    } else if (hasUnresolvedUnreadable && !isTitleSatisfied()) {
+    } else if (hasUnresolvedUnreadable && !isCoverageSatisfied()) {
       titleConfidence = 0.3;
     } else {
       let sumCert = 0;
