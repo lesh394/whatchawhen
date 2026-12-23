@@ -2278,6 +2278,7 @@ export async function detectCoverTextMaskCore(
   runRecNet?: RecNetRunner,
   targetText?: CoverTargetText
 ): Promise<CoverTextMaskResult> {
+  const scanStartMs = Date.now();
   const fineSize = computeDbNetTargetSize(srcW, srcH, 448, 2.0);
   const maskW = fineSize.width;
   const maskH = fineSize.height;
@@ -2489,8 +2490,12 @@ export async function detectCoverTextMaskCore(
         }
       }
 
+      // Skip expensive contrast/invert/stretch retries on microscopic Tier-B billing-block credits once title is already found
+      const skipMicroCreditRetries =
+        isTitleSatisfied() && cand.sourcePass !== 'tierA-fine' && cand.bh <= 8;
+
       // Faint ink contrast-stretch + inverted crop retries when text looks unreadable/borderline
-      if (bestMatch.kind === 'unreadable') {
+      if (bestMatch.kind === 'unreadable' && !skipMicroCreditRetries) {
         const bh = Math.max(2, vy1 - vy0 + 1);
         const padX = clamp(Math.round(bh * 0.65 + 4), 6, Math.round(viewW * 0.14));
         const padY = clamp(Math.round(bh * 0.8 + 4), 5, Math.round(viewH * 0.14));
@@ -2520,7 +2525,12 @@ export async function detectCoverTextMaskCore(
         }
       }
 
-      if (bestMatch.kind !== 'match' && !cand.isVertical && cand.bw >= cand.bh * 1.4) {
+      if (
+        bestMatch.kind !== 'match' &&
+        !skipMicroCreditRetries &&
+        !cand.isVertical &&
+        cand.bw >= cand.bh * 1.4
+      ) {
         const recStretch = orientedCrop
           ? await (async () => {
               const newW = Math.min(640, Math.round(orientedCrop!.width * 1.4));
@@ -2756,6 +2766,7 @@ export async function detectCoverTextMaskCore(
       ];
 
       let coreAddedCreatorOrUnreadable = false;
+      let coreViewsFinished = false;
       for (const spec of tierBSpecs) {
         if (spec.enabled === false) continue;
         if (isCoverageSatisfied()) break;
@@ -2964,6 +2975,7 @@ export async function detectCoverTextMaskCore(
         }
 
         if (spec.name === 'adaptiveStrokeEnhance') {
+          coreViewsFinished = true;
           // 1. Text-free cover exit: no boxes found across tierA-fine + core enhanced views
           if (allCandidates.length === 0) break;
 
@@ -2972,6 +2984,14 @@ export async function detectCoverTextMaskCore(
             (c) => c.match.kind === 'unreadable' && c.area >= 45 && c.maxP >= 0.72
           );
           if (isTitleSatisfied() && !hasUnresolvedUnreadable && !coreAddedCreatorOrUnreadable) {
+            break;
+          }
+        }
+
+        if (coreViewsFinished) {
+          const elapsedMs = Date.now() - scanStartMs;
+          // Bound total scan time well below WARM_WORKER_TIMEOUT_MS (12s) so dense billing blocks never trigger banded fallback
+          if ((isTitleSatisfied() && elapsedMs >= 2200) || elapsedMs >= 5500) {
             break;
           }
         }
