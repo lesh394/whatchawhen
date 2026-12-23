@@ -19,7 +19,7 @@ import { toEasyOptionKey, usesTitleChoices } from './services/choices';
 import { evaluateRound } from './services/scoring';
 import { fetchWikiSummary } from './services/wikipedia';
 import { sounds } from './services/sound';
-import { scanCoverForItem, scanCoverTextByUrl } from './services/coverTextScanner';
+import { getCachedCoverTextMask, scanCoverForItem } from './services/coverTextScanner';
 import {
   MultiplayerChallenge,
   MultiplayerScoreSummary,
@@ -144,6 +144,14 @@ export function App() {
   const easyUsedCountsRef = useRef<Record<string, number>>({});
   const [easyUsedCounts, setEasyUsedCounts] = useState<Record<string, number>>({});
 
+  // Background next-round prefetching so round transitions feel instant
+  const matchSessionIdRef = useRef<number>(0);
+  const prefetchedNextRef = useRef<{
+    matchId: number;
+    roundIndex: number;
+    promise: Promise<CulturalItem | null>;
+  } | null>(null);
+
   // Audio & Modals
   const [isMuted, setIsMuted] = useState<boolean>(() => sounds.getMuted());
   const [isHelpOpen, setIsHelpOpen] = useState<boolean>(false);
@@ -176,31 +184,76 @@ export function App() {
     }
   }, [category, difficulty, gameMode, gamePhase]);
 
-  // Pre-scan the upcoming multiplayer round's book/music cover in the background while playing
+  // Prefetch + pre-scan the upcoming round in the background while playing or viewing reveal
   useEffect(() => {
-    if (gamePhase !== 'playing' || !activeChallenge) return;
+    if (gamePhase !== 'playing' && gamePhase !== 'revealing') return;
     const nextIdx = roundIndex + 1;
-    const hydratedItem = hydratedManifestRef.current.items[nextIdx];
-    const manifestEntry = activeChallenge.manifest?.[nextIdx];
-    const nextCat = hydratedItem?.category || manifestEntry?.category;
-    const nextImg = hydratedItem?.image || manifestEntry?.image;
-    const nextTitle = hydratedItem?.title || manifestEntry?.title || '';
-    const nextCreator = hydratedItem?.creator || manifestEntry?.creator || '';
-    if (nextImg && (nextCat === 'music' || nextCat === 'books')) {
-      void scanCoverTextByUrl(
-        nextImg,
-        'low',
-        nextTitle || nextCreator
-          ? {
-              title: nextTitle,
-              creator: nextCreator,
-              ...(hydratedItem?.altTitles ? { altTitles: hydratedItem.altTitles } : {}),
-              ...(hydratedItem?.altCreators ? { altCreators: hydratedItem.altCreators } : {}),
-            }
-          : undefined
-      );
+    if (gameMode === 'classic' && nextIdx >= 5) return;
+    if (roundItems.length > nextIdx) return;
+
+    const matchId = matchSessionIdRef.current;
+    if (
+      prefetchedNextRef.current &&
+      prefetchedNextRef.current.matchId === matchId &&
+      prefetchedNextRef.current.roundIndex === nextIdx
+    ) {
+      return;
     }
-  }, [gamePhase, roundIndex, activeChallenge]);
+
+    let cancelled = false;
+    const delayTimer = setTimeout(() => {
+      if (cancelled || matchSessionIdRef.current !== matchId) return;
+      const prefetchPromise = (async (): Promise<CulturalItem | null> => {
+        try {
+          let nextItem: CulturalItem;
+          if (activeChallenge) {
+            const hydratedItems =
+              hydratedManifestRef.current.challengeId === activeChallenge.id
+                ? hydratedManifestRef.current.items
+                : [];
+            nextItem = await getSeededChallengeRoundItem(
+              activeChallenge,
+              nextIdx,
+              hydratedItems,
+              roundItems.slice(0, nextIdx)
+            );
+            await scanCoverForItem(nextItem, 'low');
+          } else {
+            const usedDistKeys = new Set(Object.keys(easyUsedCountsRef.current));
+            nextItem = await getNextLiveRoundItem(category, new Set(seenItemIdsRef.current), {
+              minUnusedDistractors: usesTitleChoices(difficulty) ? 10 : 0,
+              usedDistractorKeys: usedDistKeys,
+              difficulty,
+              gameMode,
+              roundIndex: nextIdx,
+              totalRounds: gameMode === 'classic' ? 5 : undefined,
+              runSeenSlugs: new Set(runSeenItemIdsRef.current),
+              scanPriority: 'low',
+            });
+          }
+          if (typeof Image !== 'undefined' && nextItem.image) {
+            const img = new Image();
+            img.crossOrigin = 'anonymous';
+            img.src = nextItem.image;
+          }
+          return nextItem;
+        } catch {
+          return null;
+        }
+      })();
+
+      prefetchedNextRef.current = {
+        matchId,
+        roundIndex: nextIdx,
+        promise: prefetchPromise,
+      };
+    }, 120);
+
+    return () => {
+      cancelled = true;
+      clearTimeout(delayTimer);
+    };
+  }, [gamePhase, roundIndex, roundItems, activeChallenge, category, difficulty, gameMode]);
 
   const totalRounds = gameMode === 'classic' ? 5 : 999;
   const currentScore = results.reduce((sum, r) => sum + r.totalPoints, 0);
@@ -288,6 +341,8 @@ export function App() {
   ) => {
     if (isAdvancingRoundRef.current) return;
     isAdvancingRoundRef.current = true;
+    matchSessionIdRef.current += 1;
+    prefetchedNextRef.current = null;
 
     const activeCat = targetChallenge
       ? targetChallenge.category
@@ -431,6 +486,8 @@ export function App() {
   };
 
   const handleGoHome = () => {
+    matchSessionIdRef.current += 1;
+    prefetchedNextRef.current = null;
     setActiveChallenge(null);
     setOpponentResultsFromUrl([]);
     clearChallengeFromUrl();
@@ -562,42 +619,125 @@ export function App() {
       // Next round index
       const nextIndex = roundIndex + 1;
 
-      // Fetch the next round item if not already buffered
+      // Fetch the next round item if not already buffered (prefer background prefetch for ~0ms transition)
       if (nextIndex >= roundItems.length) {
-        setIsLoadingLiveItem(true);
+        const currentMatchId = matchSessionIdRef.current;
+        const activePrefetch = prefetchedNextRef.current;
+        prefetchedNextRef.current = null;
+
+        let loadingTimer: ReturnType<typeof setTimeout> | null = null;
+        let showedLoading = false;
+        const showLoadingSoon = () => {
+          loadingTimer = setTimeout(() => {
+            showedLoading = true;
+            setIsLoadingLiveItem(true);
+          }, 80);
+        };
+        const clearLoading = () => {
+          if (loadingTimer) {
+            clearTimeout(loadingTimer);
+            loadingTimer = null;
+          }
+          if (showedLoading) {
+            setIsLoadingLiveItem(false);
+          }
+        };
+
         try {
-          if (activeChallenge) {
-            const hydratedItems =
-              hydratedManifestRef.current.challengeId === activeChallenge.id
-                ? hydratedManifestRef.current.items
-                : [];
-            const priorPlayed = roundItems.slice(0, nextIndex);
-            const nextItem = await getSeededChallengeRoundItem(
-              activeChallenge,
-              nextIndex,
-              hydratedItems,
-              priorPlayed
+          let prefetchedItem: CulturalItem | null = null;
+          if (
+            activePrefetch &&
+            activePrefetch.matchId === currentMatchId &&
+            activePrefetch.roundIndex === nextIndex
+          ) {
+            showLoadingSoon();
+            prefetchedItem = await activePrefetch.promise;
+            clearLoading();
+          }
+
+          const isPrefetchStillValid = (item: CulturalItem | null): item is CulturalItem => {
+            if (!item) return false;
+            if (activeChallenge) return true;
+            const slug = (item.wikiSlug || '').trim();
+            if (
+              slug &&
+              (runSeenItemIdsRef.current.has(slug) ||
+                runSeenItemIdsRef.current.has(slug.toLowerCase()))
+            ) {
+              return false;
+            }
+            if (item.wikiPageId && runSeenItemIdsRef.current.has(`pid:${item.wikiPageId}`)) {
+              return false;
+            }
+            const workKey = toCanonicalWorkKey(item.category, item.title, item.creator);
+            if (runSeenItemIdsRef.current.has(workKey)) return false;
+            if (usesTitleChoices(difficulty)) {
+              const optKey = toEasyOptionKey(item.title, item.creator);
+              if (easyUsedCountsRef.current[optKey]) return false;
+            }
+            return true;
+          };
+
+          const hasCachedMask = (item: CulturalItem): boolean => {
+            if (item.category === 'art' || !item.image) return true;
+            return Boolean(
+              getCachedCoverTextMask(item.image, {
+                title: item.title,
+                creator: item.creator,
+                ...(item.altTitles ? { altTitles: item.altTitles } : {}),
+                ...(item.altCreators ? { altCreators: item.altCreators } : {}),
+              })
             );
-            trackPlayedItem(nextItem);
-            await scanCoverForItem(nextItem, 'high');
-            setRoundItems(prev => [...prev, nextItem]);
+          };
+
+          if (isPrefetchStillValid(prefetchedItem)) {
+            trackPlayedItem(prefetchedItem);
+            if (!hasCachedMask(prefetchedItem)) {
+              showLoadingSoon();
+              await scanCoverForItem(prefetchedItem, 'high');
+              clearLoading();
+            }
+            setRoundItems(prev => [...prev, prefetchedItem]);
           } else {
-            const usedDistKeys = new Set(Object.keys(easyUsedCountsRef.current));
-            const nextItem = await getNextLiveRoundItem(category, seenItemIdsRef.current, {
-              minUnusedDistractors: usesTitleChoices(difficulty) ? 10 : 0,
-              usedDistractorKeys: usedDistKeys,
-              difficulty,
-              gameMode,
-              roundIndex: nextIndex,
-              totalRounds: gameMode === 'classic' ? 5 : undefined,
-              runSeenSlugs: runSeenItemIdsRef.current,
-            });
-            trackPlayedItem(nextItem);
-            await scanCoverForItem(nextItem, 'high');
-            setRoundItems(prev => [...prev, nextItem]);
+            showedLoading = true;
+            setIsLoadingLiveItem(true);
+            if (activeChallenge) {
+              const hydratedItems =
+                hydratedManifestRef.current.challengeId === activeChallenge.id
+                  ? hydratedManifestRef.current.items
+                  : [];
+              const priorPlayed = roundItems.slice(0, nextIndex);
+              const nextItem = await getSeededChallengeRoundItem(
+                activeChallenge,
+                nextIndex,
+                hydratedItems,
+                priorPlayed
+              );
+              trackPlayedItem(nextItem);
+              if (!hasCachedMask(nextItem)) {
+                await scanCoverForItem(nextItem, 'high');
+              }
+              setRoundItems(prev => [...prev, nextItem]);
+            } else {
+              const usedDistKeys = new Set(Object.keys(easyUsedCountsRef.current));
+              const nextItem = await getNextLiveRoundItem(category, seenItemIdsRef.current, {
+                minUnusedDistractors: usesTitleChoices(difficulty) ? 10 : 0,
+                usedDistractorKeys: usedDistKeys,
+                difficulty,
+                gameMode,
+                roundIndex: nextIndex,
+                totalRounds: gameMode === 'classic' ? 5 : undefined,
+                runSeenSlugs: runSeenItemIdsRef.current,
+              });
+              trackPlayedItem(nextItem);
+              if (!hasCachedMask(nextItem)) {
+                await scanCoverForItem(nextItem, 'high');
+              }
+              setRoundItems(prev => [...prev, nextItem]);
+            }
           }
         } finally {
-          setIsLoadingLiveItem(false);
+          clearLoading();
         }
       } else if (
         roundItems[nextIndex] &&

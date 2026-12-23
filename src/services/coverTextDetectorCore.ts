@@ -2624,6 +2624,22 @@ export async function detectCoverTextMaskCore(
           }),
         },
         {
+          name: 'contrastStretch',
+          buildView: () => ({
+            rgba: localContrastStretch(getR288(), s288.width, s288.height),
+            width: s288.width,
+            height: s288.height,
+          }),
+        },
+        {
+          name: 'adaptiveStrokeEnhance',
+          buildView: () => ({
+            rgba: adaptiveStrokeEnhance(getR320(), s320.width, s320.height),
+            width: s320.width,
+            height: s320.height,
+          }),
+        },
+        {
           name: 'morphCloseBright',
           buildView: () => ({
             rgba: morphCloseLuma(getR320(), s320.width, s320.height, false),
@@ -2641,55 +2657,6 @@ export async function detectCoverTextMaskCore(
               height: stretchH,
             };
           },
-        },
-        {
-          name: 'tierB-128',
-          enabled: maxDim > 160 && (s128.width !== maskW || s128.height !== maskH),
-          buildView: () => ({
-            rgba: resizeRgbaBilinear(rgba, srcW, srcH, s128.width, s128.height),
-            width: s128.width,
-            height: s128.height,
-          }),
-        },
-        {
-          name: 'morphCloseDark',
-          buildView: () => ({
-            rgba: morphCloseLuma(getR320(), s320.width, s320.height, true),
-            width: s320.width,
-            height: s320.height,
-          }),
-        },
-        {
-          name: 'contrastStretch',
-          buildView: () => ({
-            rgba: localContrastStretch(getR288(), s288.width, s288.height),
-            width: s288.width,
-            height: s288.height,
-          }),
-        },
-        {
-          name: 'adaptiveStrokeEnhance',
-          buildView: () => ({
-            rgba: adaptiveStrokeEnhance(getR320(), s320.width, s320.height),
-            width: s320.width,
-            height: s320.height,
-          }),
-        },
-        {
-          name: 'chromaEdgePop',
-          buildView: () => ({
-            rgba: chromaEdgePop(getR320(), s320.width, s320.height),
-            width: s320.width,
-            height: s320.height,
-          }),
-        },
-        {
-          name: 'sobelEdgePop',
-          buildView: () => ({
-            rgba: sobelEdgePop(getR320(), s320.width, s320.height),
-            width: s320.width,
-            height: s320.height,
-          }),
         },
         {
           name: 'rot90cw',
@@ -2724,6 +2691,39 @@ export async function detectCoverTextMaskCore(
           }),
         },
         {
+          name: 'tierB-128',
+          enabled: maxDim > 160 && (s128.width !== maskW || s128.height !== maskH),
+          buildView: () => ({
+            rgba: resizeRgbaBilinear(rgba, srcW, srcH, s128.width, s128.height),
+            width: s128.width,
+            height: s128.height,
+          }),
+        },
+        {
+          name: 'morphCloseDark',
+          buildView: () => ({
+            rgba: morphCloseLuma(getR320(), s320.width, s320.height, true),
+            width: s320.width,
+            height: s320.height,
+          }),
+        },
+        {
+          name: 'chromaEdgePop',
+          buildView: () => ({
+            rgba: chromaEdgePop(getR256(), s256.width, s256.height),
+            width: s256.width,
+            height: s256.height,
+          }),
+        },
+        {
+          name: 'sobelEdgePop',
+          buildView: () => ({
+            rgba: sobelEdgePop(getR256(), s256.width, s256.height),
+            width: s256.width,
+            height: s256.height,
+          }),
+        },
+        {
           name: 'rotPos38',
           buildView: () => ({
             rgba: rotateAngleRgba(getR256(), s256.width, s256.height, 38),
@@ -2743,10 +2743,19 @@ export async function detectCoverTextMaskCore(
         },
       ];
 
+      let coreAddedCreatorOrUnreadable = false;
       for (const spec of tierBSpecs) {
         if (spec.enabled === false) continue;
         if (isCoverageSatisfied()) break;
 
+        const isCoreView =
+          spec.name === 'tierB-224' ||
+          spec.name === 'contrastStretch' ||
+          spec.name === 'adaptiveStrokeEnhance';
+        const creatorBeforePass = matchedCreatorSet.size;
+        const unreadableBeforePass = allCandidates.filter(
+          (c) => c.match.kind === 'unreadable' && c.area >= 45 && c.maxP >= 0.72
+        ).length;
         const tokensBeforePass = new Set<string>([...matchedTitleSet, ...matchedCreatorSet]);
         const view = spec.buildView();
         const tensor = rgbaToPaddleBgrChw(view.rgba, view.width, view.height);
@@ -2930,6 +2939,28 @@ export async function detectCoverTextMaskCore(
             if (!addsNewToken && alreadyCoveredByEarlier) {
               cand.match = { kind: 'non-target', matchedRole: null, matchedTokens: [], matchScore: 0 };
             }
+          }
+        }
+
+        if (isCoreView) {
+          const unreadableAfterPass = allCandidates.filter(
+            (c) => c.match.kind === 'unreadable' && c.area >= 45 && c.maxP >= 0.72
+          ).length;
+          if (matchedCreatorSet.size > creatorBeforePass || unreadableAfterPass > unreadableBeforePass) {
+            coreAddedCreatorOrUnreadable = true;
+          }
+        }
+
+        if (spec.name === 'adaptiveStrokeEnhance') {
+          // 1. Text-free cover exit: no boxes found across tierA-fine + core enhanced views
+          if (allCandidates.length === 0) break;
+
+          // 2. All-text-already-read exit: title satisfied, nothing unreadable, core views found no new creator/unreadable boxes
+          const hasUnresolvedUnreadable = allCandidates.some(
+            (c) => c.match.kind === 'unreadable' && c.area >= 45 && c.maxP >= 0.72
+          );
+          if (isTitleSatisfied() && !hasUnresolvedUnreadable && !coreAddedCreatorOrUnreadable) {
+            break;
           }
         }
       }

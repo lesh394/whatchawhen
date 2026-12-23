@@ -674,7 +674,7 @@ let lastWikiRequestAt = 0;
 async function fetchJsonThrottled(url: string, retries: number = 3): Promise<any | null> {
   for (let attempt = 0; attempt <= retries; attempt++) {
     const run = wikiQueueTail.then(async () => {
-      const waitMs = 190 - (Date.now() - lastWikiRequestAt);
+      const waitMs = 110 - (Date.now() - lastWikiRequestAt);
       if (waitMs > 0) {
         await new Promise(r => setTimeout(r, waitMs));
       }
@@ -1728,6 +1728,33 @@ export interface LiveRoundFetchOptions {
   roundIndex?: number;
   totalRounds?: number;
   runSeenSlugs?: ReadonlySet<string>;
+  scanPriority?: 'high' | 'low';
+}
+
+async function resolveSafeCoverWithBudget(
+  item: CulturalItem,
+  budgetMs: number = 1800
+): Promise<CulturalItem> {
+  if (item.category !== 'books' && item.category !== 'music') {
+    return item;
+  }
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  try {
+    const task =
+      item.category === 'books'
+        ? resolveSafeBookCoverItem(item)
+        : resolveSafeMusicCoverItem(item);
+    return await Promise.race([
+      task,
+      new Promise<CulturalItem>(resolve => {
+        timer = setTimeout(() => resolve(item), budgetMs);
+      }),
+    ]);
+  } catch {
+    return item;
+  } finally {
+    if (timer) clearTimeout(timer);
+  }
 }
 
 const popularityPool: Record<WorkCategory, PopularityBatchEntry[]> = {
@@ -1843,6 +1870,7 @@ export async function getNextLiveRoundItem(
   const roundIndex = options?.roundIndex ?? 0;
   const totalRounds = options?.totalRounds ?? (gameMode === 'classic' ? 5 : 999);
   const runSeenSlugs = options?.runSeenSlugs;
+  const scanPriority = options?.scanPriority ?? 'high';
   const targetProgress = getDifficultyProgress(difficulty, gameMode, roundIndex, totalRounds);
   const tierWeights = getRoundTierWeights(difficulty, gameMode, roundIndex, totalRounds);
   const targetTier = sampleTargetTier(tierWeights, Math.random);
@@ -1861,7 +1889,7 @@ export async function getNextLiveRoundItem(
   let resolved: CulturalItem | null = null;
   let shouldPrewarmBackground = false;
   const maxCoverSafetyAttempts =
-    concreteCategory === 'art' || typeof document === 'undefined' ? 1 : 5;
+    concreteCategory === 'art' || typeof document === 'undefined' ? 1 : 3;
 
   const pickNextCandidateItem = async (): Promise<CulturalItem> => {
     popularityPool[concreteCategory] = popularityPool[concreteCategory].filter(
@@ -1921,8 +1949,7 @@ export async function getNextLiveRoundItem(
     if (candidate) {
       recordSeenWork(candidate);
       let nextItem: CulturalItem = { ...candidate, familiarityTier: candidate.familiarityTier ?? targetTier };
-      if (candidate.category === 'books') nextItem = await resolveSafeBookCoverItem(nextItem);
-      else if (candidate.category === 'music') nextItem = await resolveSafeMusicCoverItem(nextItem);
+      nextItem = await resolveSafeCoverWithBudget(nextItem, 1800);
       recordSeenWork(nextItem);
       shouldPrewarmBackground = true;
       return nextItem;
@@ -1949,8 +1976,7 @@ export async function getNextLiveRoundItem(
           shouldPrewarmBackground = true;
         }
         let nextItem: CulturalItem = { ...fetched, familiarityTier: fetched.familiarityTier ?? targetTier };
-        if (fetched.category === 'books') nextItem = await resolveSafeBookCoverItem(nextItem);
-        else if (fetched.category === 'music') nextItem = await resolveSafeMusicCoverItem(nextItem);
+        nextItem = await resolveSafeCoverWithBudget(nextItem, 1800);
         recordSeenWork(nextItem);
         return nextItem;
       }
@@ -1983,8 +2009,7 @@ export async function getNextLiveRoundItem(
       ...fallback,
       familiarityTier: staticTierCache.get(fallback.id) ?? targetTier,
     };
-    if (fallback.category === 'books') resolvedFallback = await resolveSafeBookCoverItem(resolvedFallback);
-    else if (fallback.category === 'music') resolvedFallback = await resolveSafeMusicCoverItem(resolvedFallback);
+    resolvedFallback = await resolveSafeCoverWithBudget(resolvedFallback, 1800);
     recordSeenWork(resolvedFallback);
     return resolvedFallback;
   };
@@ -2010,12 +2035,12 @@ export async function getNextLiveRoundItem(
           candidateItem.creator,
           targetProgress
         ),
-        scanCoverForItem(candidateItem, 'high'),
+        scanCoverForItem(candidateItem, scanPriority),
       ]);
       scanResult = scan;
       distractorsPreparedForResolved = true;
     } else {
-      scanResult = await scanCoverForItem(candidateItem, 'high');
+      scanResult = await scanCoverForItem(candidateItem, scanPriority);
     }
 
     if (!scanResult || scanResult.isCoverSafeToUse) {
@@ -2125,11 +2150,16 @@ export function prewarmLiveQueues(
         if (!hasBandItems || needsDistractors) {
           const batch = await fetchPopularityBatch(cat, p0, Math.random, {
             addToDistractorBank: true,
+            targetTier: 1,
           }).catch(() => []);
           if (batch.length > 0) {
             storePopularityPoolEntries(cat, batch);
-            if ((cat === 'music' || cat === 'books') && batch[0]) {
-              void scanCoverForItem(batch[0].item, 'low');
+            if (cat === 'music' || cat === 'books') {
+              const unseenTop = batch.filter(e => !isWorkSeen(e.item)).slice(0, 2);
+              for (const entry of unseenTop) {
+                const resolvedEntry = await resolveSafeCoverWithBudget(entry.item, 1800);
+                void scanCoverForItem(resolvedEntry, 'low');
+              }
             }
           }
           await new Promise(r => setTimeout(r, 250));
