@@ -57,7 +57,14 @@ export const GamePlayRound: React.FC<GamePlayRoundProps> = ({
 }) => {
   const theme = CATEGORY_THEMES[item.category];
   const [minYear, maxYear] = theme.yearRange;
-  const defaultYear = item.category === 'music' ? 1980 : item.category === 'books' ? 1920 : 1800;
+  const defaultYear =
+    item.category === 'music'
+      ? 1980
+      : item.category === 'movies'
+      ? 1995
+      : item.category === 'books'
+      ? 1920
+      : 1800;
   const hasTitleChoices = usesTitleChoices(difficulty);
   const hasYearChoices = difficulty === 'easy';
 
@@ -339,6 +346,24 @@ export const GamePlayRound: React.FC<GamePlayRoundProps> = ({
                   altTitles={item.altTitles}
                   altCreators={item.altCreators}
                   pixelWidth={34}
+                />
+                <BookCoverMask isRevealed={false} />
+              </div>
+            )}
+
+            {/* MOVIES (Pixelated Poster, NOT clickable!) */}
+            {item.category === 'movies' && (
+              <div className="w-full aspect-[2/3] rounded p-2 bg-[#240b12] border-4 border-[#6b1d2b] shadow-2xl select-none cursor-default relative overflow-hidden">
+                <PixelCover
+                  imageUrl={item.image}
+                  altText={item.title}
+                  targetTitle={item.title}
+                  targetCreator={item.creator}
+                  altTitles={item.altTitles}
+                  altCreators={item.altCreators}
+                  pixelWidth={34}
+                  placeholderIcon="🎬"
+                  placeholderBgClass="bg-[#18070c]"
                 />
                 <BookCoverMask isRevealed={false} />
               </div>

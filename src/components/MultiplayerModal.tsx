@@ -28,6 +28,7 @@ const CAT_LABELS: Record<string, string> = {
   music: '🎵 Music',
   books: '📚 Books',
   art: '🎨 Art',
+  movies: '🎬 Movies',
   everything: '🎲 Everything',
 };
 

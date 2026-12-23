@@ -158,7 +158,7 @@ export function App() {
 
   // High Scores & Forever Streaks in localStorage
   const [highScores, setHighScores] = useState<Record<Category, number>>(() => {
-    const defaults: Record<Category, number> = { music: 0, books: 0, art: 0, everything: 0 };
+    const defaults: Record<Category, number> = { music: 0, books: 0, art: 0, movies: 0, everything: 0 };
     try {
       const saved = localStorage.getItem('whatchawhen_highscores');
       return saved ? { ...defaults, ...JSON.parse(saved) } : defaults;
@@ -168,7 +168,7 @@ export function App() {
   });
 
   const [foreverStreaks, setForeverStreaks] = useState<Record<Category, number>>(() => {
-    const defaults: Record<Category, number> = { music: 0, books: 0, art: 0, everything: 0 };
+    const defaults: Record<Category, number> = { music: 0, books: 0, art: 0, movies: 0, everything: 0 };
     try {
       const saved = localStorage.getItem('whatchawhen_forever_streaks');
       return saved ? { ...defaults, ...JSON.parse(saved) } : defaults;

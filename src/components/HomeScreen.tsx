@@ -73,7 +73,7 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({
             </span>
           </div>
 
-          <div className="grid grid-cols-3 gap-2 sm:gap-2.5">
+          <div className="grid grid-cols-4 gap-1.5 sm:gap-2.5">
             {/* Music */}
             <div
               onClick={() => {
@@ -185,13 +185,52 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({
               <span className="text-[8px] sm:text-[9px] font-pixel-ui opacity-75 whitespace-nowrap">1400 - 2026</span>
             </div>
 
-            {/* Everything (Wide full-span button below the 3 categories above) */}
+            {/* Movies */}
+            <div
+              onClick={() => {
+                sounds.playClick();
+                onSelectCategory('movies');
+              }}
+              className={`relative pt-7 pb-2.5 px-1 sm:p-3 rounded flex flex-col items-center justify-center gap-1 pixel-btn cursor-pointer transition-all ${
+                selectedCategory === 'movies'
+                  ? 'bg-[#521524] border-2 border-[#f43f5e] text-white shadow-[0_4px_0_#2e0a13] -translate-y-0.5'
+                  : 'bg-[#291612] border-2 border-[#4d2817] text-[#edd1b0] hover:bg-[#381e18]'
+              }`}
+            >
+              <button
+                type="button"
+                onClick={(e) => openInfo(e, {
+                  title: 'Movies',
+                  icon: '🎬',
+                  subtitle: 'Posters & Classics',
+                  description: 'Iconic English-language movie posters scanned so the title and director are selectively blurred.',
+                  rules: [
+                    'Spot the poster art, actors, and mood.',
+                    'Call the release year and name the movie and director.'
+                  ]
+                })}
+                className="absolute top-1 right-1 sm:top-1.5 sm:right-1.5 p-1.5 sm:p-1 bg-black/40 hover:bg-black/70 rounded-full text-rose-300 hover:text-white cursor-pointer z-10"
+                title="Category Info"
+                aria-label="Movies category info"
+              >
+                <Info className="w-3 h-3" />
+              </button>
+
+              <span className="text-xl sm:text-2xl">🎬</span>
+              <span className="font-pixel-title text-[9px] min-[400px]:text-[10px] sm:text-xs flex items-center justify-center gap-0.5 sm:gap-1">
+                <span>Movies</span>
+                <EyeOff className="w-2.5 h-2.5 sm:w-3 sm:h-3 text-rose-300 shrink-0" />
+              </span>
+              <span className="text-[7px] min-[400px]:text-[8px] sm:text-[9px] font-pixel-ui opacity-75 whitespace-nowrap">1920 - 2026</span>
+            </div>
+
+            {/* Everything (Wide full-span button below the 4 categories above) */}
             <div
               onClick={() => {
                 sounds.playClick();
                 onSelectCategory('everything');
               }}
-              className={`col-span-3 relative px-3 sm:px-4 py-3 rounded flex items-center justify-center gap-2.5 sm:gap-3 pixel-btn cursor-pointer transition-all ${
+              className={`col-span-4 relative px-3 sm:px-4 py-3 rounded flex items-center justify-center gap-2.5 sm:gap-3 pixel-btn cursor-pointer transition-all ${
                 selectedCategory === 'everything'
                   ? 'bg-[#12453b] border-2 border-[#10b981] text-white shadow-[0_4px_0_#072620] -translate-y-0.5'
                   : 'bg-[#291612] border-2 border-[#4d2817] text-[#edd1b0] hover:bg-[#381e18]'
@@ -203,10 +242,10 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({
                   title: 'Everything Mix',
                   icon: '🎲',
                   subtitle: 'Total Wildcard',
-                  description: 'Every round randomly pulls music, a book, or a painting.',
+                  description: 'Every round randomly pulls music, a book, a painting, or a movie.',
                   rules: [
-                    'All three categories shuffled into one run.',
-                    'Music and book covers blur only detected text while keeping art clear; paintings stay zoomable.'
+                    'All four categories shuffled into one run.',
+                    'Music, book, and movie covers blur detected title & creator text while keeping artwork clear; paintings stay zoomable.'
                   ]
                 })}
                 className="absolute top-1.5 right-1.5 sm:top-2 sm:right-2 p-1.5 sm:p-1 bg-black/40 hover:bg-black/70 rounded-full text-emerald-300 hover:text-white cursor-pointer z-10"
@@ -220,7 +259,7 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({
               <div className="flex flex-col sm:flex-row sm:items-center sm:gap-2.5 text-left sm:text-left pr-8">
                 <span className="font-pixel-title text-xs sm:text-sm">Everything</span>
                 <span className="text-[9px] sm:text-[10px] font-pixel-ui opacity-80 leading-snug">
-                  All Mixed • Random Music, Books &amp; Art
+                  All Mixed • Random Music, Books, Art &amp; Movies
                 </span>
               </div>
             </div>

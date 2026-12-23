@@ -169,7 +169,7 @@ export const RoundRevealModal: React.FC<RoundRevealModalProps> = ({
             
             <div className="flex flex-wrap items-center gap-1.5 sm:gap-2 mt-2">
               <div className="inline-flex items-center gap-1 px-2 py-0.5 rounded bg-[#24130a] border border-[#804a23] text-[#f5cba7] text-[9px] font-pixel-ui uppercase">
-                <span>{item.category === 'music' ? '🎵' : item.category === 'books' ? '📚' : '🎨'}</span>
+                <span>{item.category === 'music' ? '🎵' : item.category === 'books' ? '📚' : item.category === 'movies' ? '🎬' : '🎨'}</span>
                 <span>{item.category}</span>
               </div>
 

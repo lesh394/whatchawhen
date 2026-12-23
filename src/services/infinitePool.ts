@@ -111,6 +111,14 @@ const DISCOVERY_TARGETS: Record<WorkCategory, string[]> = {
     'Category:Paintings_in_the_Louvre',
     'Category:Paintings_in_the_Museum_of_Modern_Art_(New_York)',
   ],
+  movies: [
+    'Category:Best_Picture_Academy_Award_winners',
+    'Category:Best_Film_BAFTA_Award_winners',
+    'Category:Films_directed_by_Steven_Spielberg',
+    'Category:Films_directed_by_Christopher_Nolan',
+    'Category:Films_directed_by_Martin_Scorsese',
+    'Category:Pixar_animated_films',
+  ],
 };
 
 /**
@@ -126,7 +134,7 @@ export async function fetchLiveWikipediaCulturalItem(category: Category): Promis
   lastFetchTimestamp = now;
 
   const resolvedCategory: WorkCategory = category === 'everything'
-    ? (['music', 'books', 'art'] as WorkCategory[])[Math.floor(Math.random() * 3)]
+    ? (['music', 'books', 'art', 'movies'] as WorkCategory[])[Math.floor(Math.random() * 4)]
     : category;
 
   try {
@@ -204,8 +212,22 @@ export async function fetchLiveWikipediaCulturalItem(category: Category): Promis
         wikiExtract: summary.extract,
       }),
       hint2: `From the ${getBroadEraLabel(year)}.`,
-      creatorType: resolvedCategory === 'music' ? 'Artist' : resolvedCategory === 'books' ? 'Author' : 'Painter',
-      itemType: resolvedCategory === 'music' ? 'Album' : resolvedCategory === 'books' ? 'Novel' : 'Painting',
+      creatorType:
+        resolvedCategory === 'music'
+          ? 'Artist'
+          : resolvedCategory === 'books'
+          ? 'Author'
+          : resolvedCategory === 'movies'
+          ? 'Director'
+          : 'Painter',
+      itemType:
+        resolvedCategory === 'music'
+          ? 'Album'
+          : resolvedCategory === 'books'
+          ? 'Novel'
+          : resolvedCategory === 'movies'
+          ? 'Film'
+          : 'Painting',
       trivia: summary.extract.slice(0, 200) + '...',
       wikiExtract: summary.extract,
       altTitles: [summary.title],

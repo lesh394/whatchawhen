@@ -137,6 +137,15 @@ const ART_PROP_IDS = [
   'art-mondrian',
 ] as const;
 
+const MOVIES_PROP_IDS = [
+  'movies-clapperboard',
+  'movies-projector',
+  'movies-reel',
+  'movies-popcorn',
+  'movies-tickets',
+  'movies-spotlight',
+] as const;
+
 // 6 wide, non-overlapping perimeter zones (3 Left + 3 Right) for single-category views so every
 // enlarged drawing sits clearly in open space on the sides without hiding behind the center card.
 const SINGLE_CAT_PREFERRED_SLOTS: AnchorSlot[] = [
@@ -227,16 +236,19 @@ function pickBalancedMixIds(countPerCat: number, extraCount = 0): string[] {
   const m = shuffleArray(MUSIC_PROP_IDS);
   const b = shuffleArray(BOOKS_PROP_IDS);
   const a = shuffleArray(ART_PROP_IDS);
+  const f = shuffleArray(MOVIES_PROP_IDS);
   const picked = [
     ...m.slice(0, countPerCat),
     ...b.slice(0, countPerCat),
     ...a.slice(0, countPerCat),
+    ...f.slice(0, countPerCat),
   ];
   if (extraCount > 0) {
     const leftovers = shuffleArray([
       ...m.slice(countPerCat),
       ...b.slice(countPerCat),
       ...a.slice(countPerCat),
+      ...f.slice(countPerCat),
     ]);
     picked.push(...leftovers.slice(0, extraCount));
   }
@@ -244,34 +256,43 @@ function pickBalancedMixIds(countPerCat: number, extraCount = 0): string[] {
 }
 
 function createAllTierLayouts(): Record<ViewportTier, Record<Category, Record<string, PlacedProp>>> {
-  const desktopEverythingIds = [...MUSIC_PROP_IDS, ...BOOKS_PROP_IDS, ...ART_PROP_IDS];
-  const tabletEverythingIds = pickBalancedMixIds(3, 1); // 10 evenly balanced mixed items
-  const mobileEverythingIds = pickBalancedMixIds(2, 2); // 8 balanced mixed items (all 3 categories well represented)
-  const landscapeEverythingIds = pickBalancedMixIds(2, 0); // 6 balanced mixed items for short landscape screens
+  const desktopEverythingIds = [
+    ...MUSIC_PROP_IDS.slice(0, 5),
+    ...BOOKS_PROP_IDS.slice(0, 5),
+    ...ART_PROP_IDS.slice(0, 4),
+    ...MOVIES_PROP_IDS.slice(0, 4),
+  ]; // 18 balanced mixed items across all 4 categories
+  const tabletEverythingIds = pickBalancedMixIds(2, 2); // 10 evenly balanced mixed items
+  const mobileEverythingIds = pickBalancedMixIds(2, 0); // 8 balanced mixed items (2 per category)
+  const landscapeEverythingIds = pickBalancedMixIds(1, 2); // 6 balanced mixed items for short landscape screens
 
   return {
     mobile: {
       music: buildPlacementMap(MUSIC_PROP_IDS, MOBILE_SLOTS, 'mobile', false),
       books: buildPlacementMap(BOOKS_PROP_IDS, MOBILE_SLOTS, 'mobile', false),
       art: buildPlacementMap(ART_PROP_IDS, MOBILE_SLOTS, 'mobile', false),
+      movies: buildPlacementMap(MOVIES_PROP_IDS, MOBILE_SLOTS, 'mobile', false),
       everything: buildPlacementMap(mobileEverythingIds, MOBILE_DENSE_SLOTS, 'mobile', true),
     },
     landscape: {
       music: buildPlacementMap(MUSIC_PROP_IDS, LANDSCAPE_SLOTS, 'landscape', false),
       books: buildPlacementMap(BOOKS_PROP_IDS, LANDSCAPE_SLOTS, 'landscape', false),
       art: buildPlacementMap(ART_PROP_IDS, LANDSCAPE_SLOTS, 'landscape', false),
+      movies: buildPlacementMap(MOVIES_PROP_IDS, LANDSCAPE_SLOTS, 'landscape', false),
       everything: buildPlacementMap(landscapeEverythingIds, LANDSCAPE_SLOTS, 'landscape', true),
     },
     tablet: {
       music: buildPlacementMap(MUSIC_PROP_IDS, TABLET_SINGLE_SLOTS, 'tablet', false),
       books: buildPlacementMap(BOOKS_PROP_IDS, TABLET_SINGLE_SLOTS, 'tablet', false),
       art: buildPlacementMap(ART_PROP_IDS, TABLET_SINGLE_SLOTS, 'tablet', false),
+      movies: buildPlacementMap(MOVIES_PROP_IDS, TABLET_SINGLE_SLOTS, 'tablet', false),
       everything: buildPlacementMap(tabletEverythingIds, TABLET_DENSE_SLOTS, 'tablet', true),
     },
     desktop: {
       music: buildPlacementMap(MUSIC_PROP_IDS, SINGLE_CAT_PREFERRED_SLOTS, 'desktop', false),
       books: buildPlacementMap(BOOKS_PROP_IDS, SINGLE_CAT_PREFERRED_SLOTS, 'desktop', false),
       art: buildPlacementMap(ART_PROP_IDS, SINGLE_CAT_PREFERRED_SLOTS, 'desktop', false),
+      movies: buildPlacementMap(MOVIES_PROP_IDS, SINGLE_CAT_PREFERRED_SLOTS, 'desktop', false),
       everything: buildPlacementMap(desktopEverythingIds, PERIMETER_SLOTS, 'desktop', true),
     },
   };
@@ -353,6 +374,7 @@ export const PixelDecorations: React.FC<PixelDecorationsProps> = ({ category }) 
   const showMusic = category === 'music' || category === 'everything';
   const showBooks = category === 'books' || category === 'everything';
   const showArt = category === 'art' || category === 'everything';
+  const showMovies = category === 'movies' || category === 'everything';
 
   return (
     <div className="fixed inset-0 pointer-events-none overflow-hidden z-0 select-none">
@@ -906,6 +928,140 @@ export const PixelDecorations: React.FC<PixelDecorationsProps> = ({ category }) 
         </>
       )}
 
+      {/* ================= MOVIES CATEGORY: 6 STATIC DRAWINGS ================= */}
+      {showMovies && (
+        <>
+          {/* Theater Marquee Beams (Movies mode) */}
+          {category === 'movies' && (
+            <>
+              <div className="hidden md:block absolute left-10 top-0 w-36 h-72 bg-rose-500/10 blur-3xl rotate-12 pointer-events-none" />
+              <div className="hidden md:block absolute right-10 top-0 w-36 h-72 bg-amber-500/10 blur-3xl -rotate-12 pointer-events-none" />
+            </>
+          )}
+
+          {/* F1: Director's Clapperboard */}
+          <FloatingProp placement={activeLayout['movies-clapperboard']}>
+            <div className="w-36 flex flex-col shadow-2xl">
+              <div className="w-full h-7 bg-[#18181b] border-2 border-[#09090b] rounded-t flex overflow-hidden -rotate-6 origin-bottom-left mb-0.5">
+                {Array.from({ length: 6 }).map((_, i) => (
+                  <div
+                    key={i}
+                    className={`flex-1 h-full transform skew-x-[-25deg] ${i % 2 === 0 ? 'bg-stone-100' : 'bg-[#18181b]'}`}
+                  />
+                ))}
+              </div>
+              <div className="w-full h-22 bg-[#1c1917] border-4 border-[#09090b] rounded-b p-2 flex flex-col justify-between">
+                <div className="flex justify-between items-center border-b border-stone-600 pb-1">
+                  <div className="w-10 h-1.5 bg-stone-400 rounded" />
+                  <div className="w-6 h-1.5 bg-rose-500 rounded" />
+                </div>
+                <div className="flex gap-2">
+                  <div className="flex-1 h-3 bg-[#27272a] border border-stone-600 rounded-sm" />
+                  <div className="flex-1 h-3 bg-[#27272a] border border-stone-600 rounded-sm" />
+                </div>
+                <div className="text-[7px] font-pixel-title text-amber-300/80 tracking-wider">TAKE 01</div>
+              </div>
+            </div>
+          </FloatingProp>
+
+          {/* F2: Vintage 35mm Cinema Projector */}
+          <FloatingProp placement={activeLayout['movies-projector']}>
+            <div className="flex flex-col items-center">
+              <div className="flex items-end gap-1 -mb-1">
+                <div className="w-14 h-14 rounded-full bg-[#27272a] border-4 border-[#52525b] flex items-center justify-center shadow-lg">
+                  <div className="w-6 h-6 rounded-full bg-[#09090b] border-2 border-amber-400/70" />
+                </div>
+                <div className="w-12 h-12 rounded-full bg-[#27272a] border-4 border-[#52525b] flex items-center justify-center shadow-lg">
+                  <div className="w-5 h-5 rounded-full bg-[#09090b] border-2 border-amber-400/70" />
+                </div>
+              </div>
+              <div className="flex items-center">
+                <div className="w-28 h-16 bg-[#3f1d28] border-4 border-[#17090e] rounded p-2 flex items-center justify-between shadow-2xl">
+                  <div className="w-6 h-6 rounded-full bg-amber-300/80 border-2 border-amber-700" />
+                  <div className="flex flex-col gap-1">
+                    <div className="w-8 h-1.5 bg-stone-400 rounded" />
+                    <div className="w-6 h-1.5 bg-rose-500 rounded" />
+                  </div>
+                </div>
+                <div className="w-6 h-8 bg-[#52525b] border-2 border-[#18181b] rounded-r-lg -ml-1 flex items-center justify-end pr-0.5">
+                  <div className="w-2 h-5 bg-amber-200/80 rounded-sm shadow-[0_0_10px_#fde68a]" />
+                </div>
+              </div>
+            </div>
+          </FloatingProp>
+
+          {/* F3: Film Reel & Unspooled Strip */}
+          <FloatingProp placement={activeLayout['movies-reel']}>
+            <div className="flex flex-col items-center">
+              <div className="w-28 h-28 rounded-full bg-[#27272a] border-4 border-[#52525b] relative flex items-center justify-center shadow-2xl">
+                <div className="w-6 h-6 rounded-full bg-[#09090b] border-2 border-stone-400" />
+                <div className="w-5 h-5 rounded-full bg-[#09090b] border border-stone-600 absolute top-3 left-11" />
+                <div className="w-5 h-5 rounded-full bg-[#09090b] border border-stone-600 absolute bottom-3 left-11" />
+                <div className="w-5 h-5 rounded-full bg-[#09090b] border border-stone-600 absolute left-3 top-11" />
+                <div className="w-5 h-5 rounded-full bg-[#09090b] border border-stone-600 absolute right-3 top-11" />
+              </div>
+              <div className="w-32 h-5 bg-[#18181b] border-y-2 border-stone-500 -mt-2 flex items-center justify-around px-1 transform rotate-3 shadow">
+                {Array.from({ length: 6 }).map((_, i) => (
+                  <div key={i} className="w-3 h-2.5 bg-amber-200/70 border border-stone-700" />
+                ))}
+              </div>
+            </div>
+          </FloatingProp>
+
+          {/* F4: Striped Theater Popcorn Tub */}
+          <FloatingProp placement={activeLayout['movies-popcorn']}>
+            <div className="flex flex-col items-center">
+              <div className="flex -space-x-1 -mb-2 z-10">
+                <div className="w-5 h-5 rounded-full bg-[#fef08a] border border-[#ca8a04]" />
+                <div className="w-6 h-6 rounded-full bg-[#fef9c3] border border-[#eab308] -mt-2" />
+                <div className="w-5 h-5 rounded-full bg-[#fde047] border border-[#ca8a04]" />
+                <div className="w-5 h-5 rounded-full bg-[#fef9c3] border border-[#eab308] -mt-1" />
+              </div>
+              <div className="w-24 h-28 bg-rose-600 border-4 border-[#4c0519] rounded-b-lg flex overflow-hidden shadow-2xl">
+                {Array.from({ length: 5 }).map((_, i) => (
+                  <div key={i} className={`flex-1 h-full ${i % 2 === 0 ? 'bg-rose-600' : 'bg-stone-100'}`} />
+                ))}
+              </div>
+            </div>
+          </FloatingProp>
+
+          {/* F5: Classic Cinema Ticket Stubs */}
+          <FloatingProp placement={activeLayout['movies-tickets']}>
+            <div className="flex flex-col gap-2">
+              <div className="w-36 h-12 bg-[#f59e0b] border-2 border-[#78350f] rounded-sm px-2.5 flex items-center justify-between shadow-xl transform -rotate-6">
+                <div className="flex flex-col gap-1">
+                  <div className="w-16 h-1.5 bg-[#451a03] rounded" />
+                  <div className="text-[7px] font-pixel-title text-[#451a03]">ADMIT ONE</div>
+                </div>
+                <div className="h-full border-l-2 border-dashed border-[#78350f] pl-2 flex items-center text-xs">
+                  ★
+                </div>
+              </div>
+              <div className="w-34 h-11 bg-[#fb7185] border-2 border-[#881337] rounded-sm px-2.5 flex items-center justify-between shadow-xl transform rotate-6 ml-4">
+                <div className="flex flex-col gap-1">
+                  <div className="w-14 h-1.5 bg-[#4c0519] rounded" />
+                  <div className="text-[7px] font-pixel-title text-[#4c0519]">MATINEE</div>
+                </div>
+                <div className="h-full border-l-2 border-dashed border-[#881337] pl-2 flex items-center text-xs">
+                  🎬
+                </div>
+              </div>
+            </div>
+          </FloatingProp>
+
+          {/* F6: Retro Film Spotlight & Director Chair */}
+          <FloatingProp placement={activeLayout['movies-spotlight']}>
+            <div className="flex flex-col items-center">
+              <div className="w-20 h-14 bg-[#18181b] border-4 border-[#3f3f46] rounded-md flex items-center justify-center shadow-2xl transform -rotate-12">
+                <div className="w-10 h-10 rounded-full bg-gradient-to-tr from-amber-300 via-yellow-100 to-white shadow-[0_0_16px_#fef08a]" />
+              </div>
+              <div className="w-2 h-10 bg-stone-500 border-x border-stone-800 -mt-1" />
+              <div className="w-16 h-2.5 bg-[#27272a] border-2 border-stone-600 rounded-sm" />
+            </div>
+          </FloatingProp>
+        </>
+      )}
+
       {/* ================= SUBTLE DRIFTING CULTURAL ICONS ================= */}
       {category === 'music' && (
         <>
@@ -934,12 +1090,22 @@ export const PixelDecorations: React.FC<PixelDecorationsProps> = ({ category }) 
         </>
       )}
 
+      {category === 'movies' && (
+        <>
+          <div className="absolute left-[14%] animate-drift text-2xl text-rose-400 opacity-50" style={{ animationDelay: '0s', animationDuration: '15s' }}>🎬</div>
+          <div className="hidden sm:block absolute left-[38%] animate-drift text-2xl text-amber-300 opacity-65" style={{ animationDelay: '3s', animationDuration: '16s' }}>🍿</div>
+          <div className="hidden sm:block absolute left-[66%] animate-drift text-xl text-rose-300 opacity-60" style={{ animationDelay: '1.5s', animationDuration: '14s' }}>🎞️</div>
+          <div className="absolute left-[84%] sm:left-[86%] animate-drift text-xl text-amber-200 opacity-50" style={{ animationDelay: '6s', animationDuration: '18s' }}>★</div>
+        </>
+      )}
+
       {category === 'everything' && (
         <>
-          <div className="absolute left-[14%] animate-drift text-2xl text-purple-300 opacity-50" style={{ animationDelay: '0s', animationDuration: '15s' }}>🎵</div>
-          <div className="hidden sm:block absolute left-[38%] animate-drift text-2xl text-amber-200 opacity-60" style={{ animationDelay: '3s', animationDuration: '17s' }}>📚</div>
-          <div className="hidden sm:block absolute left-[66%] animate-drift text-2xl text-yellow-300 opacity-60" style={{ animationDelay: '1.5s', animationDuration: '16s' }}>🎨</div>
-          <div className="absolute left-[84%] sm:left-[86%] animate-drift text-xl text-emerald-300 opacity-50" style={{ animationDelay: '5s', animationDuration: '18s' }}>🎲</div>
+          <div className="absolute left-[10%] animate-drift text-2xl text-purple-300 opacity-50" style={{ animationDelay: '0s', animationDuration: '15s' }}>🎵</div>
+          <div className="hidden sm:block absolute left-[30%] animate-drift text-2xl text-amber-200 opacity-60" style={{ animationDelay: '3s', animationDuration: '17s' }}>📚</div>
+          <div className="hidden sm:block absolute left-[52%] animate-drift text-2xl text-yellow-300 opacity-60" style={{ animationDelay: '1.5s', animationDuration: '16s' }}>🎨</div>
+          <div className="hidden sm:block absolute left-[72%] animate-drift text-2xl text-rose-300 opacity-60" style={{ animationDelay: '4s', animationDuration: '15s' }}>🎬</div>
+          <div className="absolute left-[86%] sm:left-[88%] animate-drift text-xl text-emerald-300 opacity-50" style={{ animationDelay: '5s', animationDuration: '18s' }}>🎲</div>
         </>
       )}
 

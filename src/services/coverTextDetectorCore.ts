@@ -791,6 +791,7 @@ const PLACEHOLDER_CREATORS = new Set([
   'acclaimed musician',
   'acclaimed author',
   'master painter',
+  'acclaimed director',
   'various artists',
   'unknown',
 ]);
@@ -853,6 +854,17 @@ const BOILERPLATE_PHRASES = [
   'alamy',
   'shutterstock',
   'watermark',
+  'in theaters',
+  'only in theaters',
+  'coming soon',
+  'imax',
+  'dolby',
+  'rated pg',
+  'pg-13',
+  'rated r',
+  'motion picture association',
+  'academy award',
+  'golden globe',
 ];
 
 const CONFUSABLE_GROUPS = [

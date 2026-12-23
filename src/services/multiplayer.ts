@@ -127,17 +127,18 @@ export function getOrCreateClientPlayerId(): string {
   return `p_${Math.random().toString(36).slice(2, 10)}`;
 }
 
-const VALID_CATEGORIES = new Set<Category>(['music', 'books', 'art', 'everything']);
+const VALID_CATEGORIES = new Set<Category>(['music', 'books', 'art', 'movies', 'everything']);
 const VALID_DIFFICULTIES = new Set<Difficulty>(['easy', 'normal', 'hard']);
 const VALID_MODES = new Set<GameMode>(['classic', 'forever']);
 
-function catToCode(cat: WorkCategory): 'm' | 'b' | 'a' {
-  return cat === 'music' ? 'm' : cat === 'books' ? 'b' : 'a';
+function catToCode(cat: WorkCategory): 'm' | 'b' | 'a' | 'f' {
+  return cat === 'music' ? 'm' : cat === 'books' ? 'b' : cat === 'movies' ? 'f' : 'a';
 }
 
 function codeToCat(code: unknown): WorkCategory {
   if (code === 'b') return 'books';
   if (code === 'a') return 'art';
+  if (code === 'f') return 'movies';
   return 'music';
 }
 
@@ -345,7 +346,8 @@ class ByteReader {
   }
 }
 
-const CAT_LIST: Category[] = ['music', 'books', 'art', 'everything'];
+const CAT_LIST: Category[] = ['music', 'books', 'art', 'everything', 'movies'];
+const WORK_CAT_LIST: WorkCategory[] = ['music', 'books', 'art', 'movies'];
 const DIFF_LIST: Difficulty[] = ['normal', 'easy', 'hard'];
 const OL_SIZES = ['M', 'L', 'S'] as const;
 const CAA_SIZES = ['500', '250', '1200', ''] as const;
@@ -356,10 +358,13 @@ function catToNum(cat: Category): number {
   return idx >= 0 ? idx : 0;
 }
 
+function workCatToNum(cat: WorkCategory): number {
+  const idx = WORK_CAT_LIST.indexOf(cat);
+  return idx >= 0 ? idx : 0;
+}
+
 function numToWorkCat(n: number): WorkCategory {
-  if (n === 1) return 'books';
-  if (n === 2) return 'art';
-  return 'music';
+  return WORK_CAT_LIST[n] || 'music';
 }
 
 function tryPackRoomId8(id: string): Uint8Array | null {
@@ -434,8 +439,16 @@ export function encodeChallengeToken(challenge: MultiplayerChallenge): string {
   const diffCode = Math.max(0, DIFF_LIST.indexOf(challenge.difficulty));
   const catCode = catToNum(challenge.category);
 
-  // Byte 0: version(2b=1) | isForever(1b) | diff(2b) | cat(2b) | idPacked(1b)
-  w.u8((1 << 6) | (isForever << 5) | (diffCode << 3) | (catCode << 1) | (idPacked ? 1 : 0));
+  // Version 1 keeps existing 2-bit category links identical; version 2 adds the 3rd category bit in meta2 (0x20)
+  const useV2 = catCode >= 4;
+  const tokenVersion = useV2 ? 2 : 1;
+  w.u8(
+    (tokenVersion << 6) |
+      (isForever << 5) |
+      (diffCode << 3) |
+      ((catCode & 0x3) << 1) |
+      (idPacked ? 1 : 0)
+  );
   writeRoomId(w, cleanId);
 
   const hostTrim = (challenge.hostName || '').trim().slice(0, 20);
@@ -447,11 +460,16 @@ export function encodeChallengeToken(challenge: MultiplayerChallenge): string {
       : [];
   const hasDistractors = distractors.length > 0;
 
-  w.u8((hasHost ? 0x80 : 0) | (hasDistractors ? 0x40 : 0) | (manifest.length & 0x3f));
+  if (useV2) {
+    const catHighBit = ((catCode >>> 2) & 0x1) << 5;
+    w.u8((hasHost ? 0x80 : 0) | (hasDistractors ? 0x40 : 0) | catHighBit | (manifest.length & 0x1f));
+  } else {
+    w.u8((hasHost ? 0x80 : 0) | (hasDistractors ? 0x40 : 0) | (manifest.length & 0x3f));
+  }
   if (hasHost) w.str(hostTrim);
 
   for (const entry of manifest) {
-    const catN = catToNum(entry.category) & 0x3;
+    const catN = workCatToNum(entry.category) & 0x3;
     const yearOff = Math.max(0, Math.min(1023, Math.round((entry.year || 1980) - 1400)));
 
     if (entry.pageId && entry.pageId > 0) {
@@ -509,7 +527,7 @@ export function encodeChallengeToken(challenge: MultiplayerChallenge): string {
   if (hasDistractors) {
     w.u8(distractors.length);
     for (const d of distractors) {
-      const catN = BigInt(catToNum(d.category) & 0x3);
+      const catN = BigInt(workCatToNum(d.category) & 0x3);
       if (d.pageId && d.pageId > 0) {
         w.varuint((BigInt(d.pageId) << 3n) | (catN << 1n) | 1n);
       } else {
@@ -532,11 +550,11 @@ export function decodeChallengeToken(rawToken: string): MultiplayerChallenge | n
     const r = new ByteReader(bytes);
     const meta1 = r.u8();
     const version = (meta1 >>> 6) & 0x3;
-    if (version !== 1) return null;
+    if (version !== 1 && version !== 2) return null;
 
     const isForever = ((meta1 >>> 5) & 0x1) === 1;
     const diffCode = (meta1 >>> 3) & 0x3;
-    const catCode = (meta1 >>> 1) & 0x3;
+    const catLow = (meta1 >>> 1) & 0x3;
     const idPacked = (meta1 & 0x1) === 1;
 
     const id = readRoomId(r, idPacked);
@@ -545,7 +563,9 @@ export function decodeChallengeToken(rawToken: string): MultiplayerChallenge | n
     const meta2 = r.u8();
     const hasHost = (meta2 & 0x80) !== 0;
     const hasDistractors = (meta2 & 0x40) !== 0;
-    const roundCount = meta2 & 0x3f;
+    const catHigh = version === 2 ? (meta2 & 0x20) !== 0 ? 4 : 0 : 0;
+    const catCode = catHigh | catLow;
+    const roundCount = version === 2 ? meta2 & 0x1f : meta2 & 0x3f;
     const hostName = hasHost ? r.str() || 'Player 1' : 'Player 1';
 
     const manifest: LockedRoundEntry[] = [];

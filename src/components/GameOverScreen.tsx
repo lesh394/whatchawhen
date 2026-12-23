@@ -567,7 +567,7 @@ ${rows.join('\n')}${standLine}${challengeFooter}`;
                 />
                 <div className="min-w-0 flex-1">
                   <div className="text-[9px] font-pixel-title text-[#612f0e]">
-                    Round {idx + 1} • {res.item.category === 'music' ? '🎵 MUSIC' : res.item.category === 'books' ? '📚 BOOKS' : '🎨 ART'}
+                    Round {idx + 1} • {res.item.category === 'music' ? '🎵 MUSIC' : res.item.category === 'books' ? '📚 BOOKS' : res.item.category === 'movies' ? '🎬 MOVIES' : '🎨 ART'}
                   </div>
                   <div className="font-pixel-title text-xs text-[#2b1406] truncate">
                     {res.item.title}

@@ -351,6 +351,128 @@ export const ART_DISTRACTORS = [
   { title: 'Judith Beheading Holofernes', creator: 'Caravaggio' },
 ];
 
+export const MOVIES_DISTRACTORS = [
+  // 2010s & 2020s
+  { title: 'Oppenheimer', creator: 'Christopher Nolan' },
+  { title: 'Dunkirk', creator: 'Christopher Nolan' },
+  { title: 'Interstellar', creator: 'Christopher Nolan' },
+  { title: 'Inception', creator: 'Christopher Nolan' },
+  { title: 'Barbie', creator: 'Greta Gerwig' },
+  { title: 'Little Women', creator: 'Greta Gerwig' },
+  { title: 'Lady Bird', creator: 'Greta Gerwig' },
+  { title: 'Dune', creator: 'Denis Villeneuve' },
+  { title: 'Arrival', creator: 'Denis Villeneuve' },
+  { title: 'Blade Runner 2049', creator: 'Denis Villeneuve' },
+  { title: 'Everything Everywhere All at Once', creator: 'Daniel Kwan and Daniel Scheinert' },
+  { title: 'Get Out', creator: 'Jordan Peele' },
+  { title: 'Us', creator: 'Jordan Peele' },
+  { title: 'Nope', creator: 'Jordan Peele' },
+  { title: 'La La Land', creator: 'Damien Chazelle' },
+  { title: 'Whiplash', creator: 'Damien Chazelle' },
+  { title: 'Moonlight', creator: 'Barry Jenkins' },
+  { title: 'The Grand Budapest Hotel', creator: 'Wes Anderson' },
+  { title: 'Mad Max: Fury Road', creator: 'George Miller' },
+  { title: 'The Social Network', creator: 'David Fincher' },
+  { title: 'Gone Girl', creator: 'David Fincher' },
+  { title: 'The Wolf of Wall Street', creator: 'Martin Scorsese' },
+  { title: 'Knives Out', creator: 'Rian Johnson' },
+  { title: 'Once Upon a Time in Hollywood', creator: 'Quentin Tarantino' },
+  { title: 'Django Unchained', creator: 'Quentin Tarantino' },
+  { title: 'Her', creator: 'Spike Jonze' },
+  { title: 'Gravity', creator: 'Alfonso Cuarón' },
+  { title: '12 Years a Slave', creator: 'Steve McQueen' },
+  { title: 'Spotlight', creator: 'Tom McCarthy' },
+  { title: 'The Shape of Water', creator: 'Guillermo del Toro' },
+  { title: 'Jojo Rabbit', creator: 'Taika Waititi' },
+  { title: 'Black Swan', creator: 'Darren Aronofsky' },
+  { title: 'Birdman', creator: 'Alejandro G. Iñárritu' },
+  { title: 'The Revenant', creator: 'Alejandro G. Iñárritu' },
+  { title: 'The Avengers', creator: 'Joss Whedon' },
+  { title: 'Black Panther', creator: 'Ryan Coogler' },
+  { title: 'Spider-Man: Into the Spider-Verse', creator: 'Bob Persichetti' },
+  { title: 'Inside Out', creator: 'Pete Docter' },
+  { title: 'Toy Story 3', creator: 'Lee Unkrich' },
+  { title: 'WALL-E', creator: 'Andrew Stanton' },
+  // 1990s & 2000s
+  { title: 'No Country for Old Men', creator: 'Coen brothers' },
+  { title: 'There Will Be Blood', creator: 'Paul Thomas Anderson' },
+  { title: 'The Dark Knight', creator: 'Christopher Nolan' },
+  { title: 'Memento', creator: 'Christopher Nolan' },
+  { title: 'The Departed', creator: 'Martin Scorsese' },
+  { title: 'Gladiator', creator: 'Ridley Scott' },
+  { title: 'The Lord of the Rings: The Fellowship of the Ring', creator: 'Peter Jackson' },
+  { title: 'The Lord of the Rings: The Return of the King', creator: 'Peter Jackson' },
+  { title: 'Eternal Sunshine of the Spotless Mind', creator: 'Michel Gondry' },
+  { title: 'Lost in Translation', creator: 'Sofia Coppola' },
+  { title: 'Children of Men', creator: 'Alfonso Cuarón' },
+  { title: 'Zodiac', creator: 'David Fincher' },
+  { title: 'Fight Club', creator: 'David Fincher' },
+  { title: 'Se7en', creator: 'David Fincher' },
+  { title: 'Inglourious Basterds', creator: 'Quentin Tarantino' },
+  { title: 'Kill Bill: Volume 1', creator: 'Quentin Tarantino' },
+  { title: 'Pulp Fiction', creator: 'Quentin Tarantino' },
+  { title: 'Reservoir Dogs', creator: 'Quentin Tarantino' },
+  { title: 'The Matrix', creator: 'The Wachowskis' },
+  { title: 'The Truman Show', creator: 'Peter Weir' },
+  { title: 'The Shawshank Redemption', creator: 'Frank Darabont' },
+  { title: 'Forrest Gump', creator: 'Robert Zemeckis' },
+  { title: 'Goodfellas', creator: 'Martin Scorsese' },
+  { title: 'Fargo', creator: 'Coen brothers' },
+  { title: 'The Big Lebowski', creator: 'Coen brothers' },
+  { title: 'The Silence of the Lambs', creator: 'Jonathan Demme' },
+  { title: 'Jurassic Park', creator: 'Steven Spielberg' },
+  { title: "Schindler's List", creator: 'Steven Spielberg' },
+  { title: 'Saving Private Ryan', creator: 'Steven Spielberg' },
+  { title: 'Titanic', creator: 'James Cameron' },
+  { title: 'Avatar', creator: 'James Cameron' },
+  { title: 'Toy Story', creator: 'John Lasseter' },
+  { title: 'Finding Nemo', creator: 'Andrew Stanton' },
+  { title: 'Good Will Hunting', creator: 'Gus Van Sant' },
+  { title: 'American Beauty', creator: 'Sam Mendes' },
+  { title: 'The Sixth Sense', creator: 'M. Night Shyamalan' },
+  { title: 'Heat', creator: 'Michael Mann' },
+  // 1930s–1980s
+  { title: 'The Godfather', creator: 'Francis Ford Coppola' },
+  { title: 'The Godfather Part II', creator: 'Francis Ford Coppola' },
+  { title: 'Apocalypse Now', creator: 'Francis Ford Coppola' },
+  { title: 'Star Wars', creator: 'George Lucas' },
+  { title: 'The Empire Strikes Back', creator: 'Irvin Kershner' },
+  { title: 'Raiders of the Lost Ark', creator: 'Steven Spielberg' },
+  { title: 'Jaws', creator: 'Steven Spielberg' },
+  { title: 'E.T. the Extra-Terrestrial', creator: 'Steven Spielberg' },
+  { title: 'Back to the Future', creator: 'Robert Zemeckis' },
+  { title: 'Blade Runner', creator: 'Ridley Scott' },
+  { title: 'Alien', creator: 'Ridley Scott' },
+  { title: 'Aliens', creator: 'James Cameron' },
+  { title: 'The Terminator', creator: 'James Cameron' },
+  { title: 'The Shining', creator: 'Stanley Kubrick' },
+  { title: 'A Clockwork Orange', creator: 'Stanley Kubrick' },
+  { title: '2001: A Space Odyssey', creator: 'Stanley Kubrick' },
+  { title: 'Dr. Strangelove', creator: 'Stanley Kubrick' },
+  { title: 'Taxi Driver', creator: 'Martin Scorsese' },
+  { title: 'Raging Bull', creator: 'Martin Scorsese' },
+  { title: 'Chinatown', creator: 'Roman Polanski' },
+  { title: "One Flew Over the Cuckoo's Nest", creator: 'Miloš Forman' },
+  { title: 'Rocky', creator: 'John G. Avildsen' },
+  { title: 'Psycho', creator: 'Alfred Hitchcock' },
+  { title: 'Vertigo', creator: 'Alfred Hitchcock' },
+  { title: 'Rear Window', creator: 'Alfred Hitchcock' },
+  { title: 'North by Northwest', creator: 'Alfred Hitchcock' },
+  { title: 'Lawrence of Arabia', creator: 'David Lean' },
+  { title: 'Casablanca', creator: 'Michael Curtiz' },
+  { title: 'Citizen Kane', creator: 'Orson Welles' },
+  { title: 'Sunset Boulevard', creator: 'Billy Wilder' },
+  { title: 'Some Like It Hot', creator: 'Billy Wilder' },
+  { title: "Singin' in the Rain", creator: 'Gene Kelly and Stanley Donen' },
+  { title: 'The Wizard of Oz', creator: 'Victor Fleming' },
+  { title: 'Gone with the Wind', creator: 'Victor Fleming' },
+  { title: 'The Sound of Music', creator: 'Robert Wise' },
+  { title: 'Die Hard', creator: 'John McTiernan' },
+  { title: 'Ghostbusters', creator: 'Ivan Reitman' },
+  { title: 'The Breakfast Club', creator: 'John Hughes' },
+  { title: 'Do the Right Thing', creator: 'Spike Lee' },
+];
+
 export interface EasyDistractorSource {
   category?: CulturalItem['category'];
   title: string;
@@ -410,6 +532,8 @@ export function generateEasyOptions(
   const catMinYear =
     targetItem.category === 'music'
       ? Math.min(1950, targetItem.year)
+      : targetItem.category === 'movies'
+      ? Math.min(1920, targetItem.year)
       : targetItem.category === 'books'
       ? Math.min(1600, targetItem.year)
       : Math.min(1400, targetItem.year);
@@ -501,7 +625,10 @@ export function generateEasyOptions(
     const tLower = (d.title || '').trim().toLowerCase();
     const cLower = (d.creator || '').trim().toLowerCase();
     if (!tLower || !cLower) return false;
-    if (targetItem.category === 'books' && hasNonEnglishTitleMarkers(d.title, '', 'books')) {
+    if (
+      (targetItem.category === 'books' || targetItem.category === 'movies') &&
+      hasNonEnglishTitleMarkers(d.title, '', targetItem.category)
+    ) {
       return false;
     }
     if (isSameWorkTitle(tLower)) return false;
@@ -611,6 +738,8 @@ export function generateEasyOptions(
         ? MUSIC_DISTRACTORS
         : targetItem.category === 'books'
         ? BOOKS_DISTRACTORS
+        : targetItem.category === 'movies'
+        ? MOVIES_DISTRACTORS
         : ART_DISTRACTORS;
 
     const storedCatalog = (fallbackCatalogItems || [])
@@ -887,7 +1016,7 @@ export function stripYearSpoilers(text: string, targetYear?: number): string {
 }
 
 const CREATOR_ROLE_NOUN_GROUP =
-  '(?:[a-z]{3,}(?:ist|er|ian)|author|painter|writer|singer|composer|producer|novelist|poet|band|group|duo|trio|collective|orchestra|ensemble)';
+  '(?:[a-z]{3,}(?:ist|er|ian)|author|painter|writer|director|filmmaker|singer|composer|producer|novelist|poet|band|group|duo|trio|collective|orchestra|ensemble)';
 
 function redactWorkIdentifiers(
   text: string,
@@ -947,11 +1076,17 @@ function redactWorkIdentifiers(
 
 export function sanitizeWikiGenre(
   rawDescription: string | undefined,
-  category: 'music' | 'books' | 'art',
+  category: CulturalItem['category'],
   targetYear?: number
 ): string {
   const fallback =
-    category === 'music' ? 'Album / Track' : category === 'books' ? 'Literature' : 'Art Masterwork';
+    category === 'music'
+      ? 'Album / Track'
+      : category === 'books'
+      ? 'Literature'
+      : category === 'movies'
+      ? 'Feature Film'
+      : 'Art Masterwork';
   if (!rawDescription) return fallback;
 
   let cleaned = stripYearSpoilers(rawDescription, targetYear)
@@ -971,7 +1106,7 @@ function isThinClueText(
   item: Pick<Partial<CulturalItem>, 'title' | 'creator'>
 ): boolean {
   if (!cleanedText || cleanedText.length < 24) return true;
-  if (/^famous\s+(?:music|books|art)\s+piece\.?$/i.test(cleanedText)) return true;
+  if (/^famous\s+(?:music|books|art|movies)\s+piece\.?$/i.test(cleanedText)) return true;
 
   let withoutCreator = cleanedText;
   if (item.creator && item.creator.trim().length > 2) {
@@ -990,7 +1125,7 @@ function isThinClueText(
 }
 
 export function sanitizeWikiHint(params: {
-  category: 'music' | 'books' | 'art';
+  category: CulturalItem['category'];
   title?: string;
   creator?: string;
   year?: number;
@@ -1042,6 +1177,9 @@ export function sanitizeWikiHint(params: {
   if (category === 'books') {
     return 'A memorable literary work recognized for its distinctive storytelling and cultural footprint.';
   }
+  if (category === 'movies') {
+    return 'A notable film recognized for its distinctive visual style and storytelling.';
+  }
   return 'A celebrated visual work recognized for its distinctive composition and palette.';
 }
 
@@ -1086,6 +1224,7 @@ export function generateQuirkyHint(item: CulturalItem): { riddle: string; initia
     music: `🎵 ${eraLabel}${displayGenre}`,
     books: `📚 ${eraLabel}${displayGenre}`,
     art: `🎨 ${eraLabel}${displayGenre}`,
+    movies: `🎬 ${eraLabel}${displayGenre}`,
   };
 
   const prefix = categoryPrefixes[item.category] || eraLabel;

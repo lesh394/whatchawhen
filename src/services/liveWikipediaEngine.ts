@@ -16,6 +16,7 @@ import {
   NON_LATIN_SCRIPT_REGEX,
   hasNonEnglishTitleMarkers,
   isNonEnglishAlbum,
+  isNonEnglishFilm,
   isTranslatedWork,
   isForeignBookCoverUrl,
 } from './languageFilters';
@@ -29,6 +30,7 @@ import {
   MUSIC_DISTRACTORS,
   BOOKS_DISTRACTORS,
   ART_DISTRACTORS,
+  MOVIES_DISTRACTORS,
 } from './choices';
 import {
   LockedDistractorEntry,
@@ -38,7 +40,7 @@ import {
   seededShuffle,
 } from './multiplayer';
 
-export { hasNonEnglishTitleMarkers, isNonEnglishAlbum, isTranslatedWork, isForeignBookCoverUrl };
+export { hasNonEnglishTitleMarkers, isNonEnglishAlbum, isNonEnglishFilm, isTranslatedWork, isForeignBookCoverUrl };
 export {
   type FamiliarityTier,
   type TierWeights,
@@ -49,7 +51,7 @@ export {
 
 const USER_AGENT = 'WhatchaWhenGame/3.0 (education@whatchawhen.game; open-source-cultural-game)';
 
-export const WORK_CATEGORIES: WorkCategory[] = ['music', 'books', 'art'];
+export const WORK_CATEGORIES: WorkCategory[] = ['music', 'books', 'art', 'movies'];
 
 function pickConcreteCategory(category: Category, rng: () => number = Math.random): WorkCategory {
   if (category === 'everything') {
@@ -408,6 +410,140 @@ const ART_MASTER_ARTIST_CATEGORIES: CuratedWikiCategory[] = [
   ),
 ];
 
+// Verified Movies categories (awards, iconic directors, major studios, English-language genres)
+const MOVIE_PRESTIGE_CATEGORIES: CuratedWikiCategory[] = [
+  ...makeWikiCats(
+    [
+      'Best_Picture_Academy_Award_winners',
+      'Best_Film_BAFTA_Award_winners',
+      'Best_Drama_Picture_Golden_Globe_winners',
+      'Best_Musical_or_Comedy_Picture_Golden_Globe_winners',
+      'Walt_Disney_Animation_Studios_films',
+    ],
+    'prestige',
+    'small'
+  ),
+  ...makeWikiCats(
+    [
+      'Pixar_animated_films',
+      'Marvel_Cinematic_Universe_films',
+    ],
+    'prestige',
+    'none'
+  ),
+];
+
+const MOVIE_TIER1_DIRECTOR_CATEGORIES: CuratedWikiCategory[] = makeWikiCats(
+  [
+    'Films_directed_by_Steven_Spielberg',
+    'Films_directed_by_Christopher_Nolan',
+    'Films_directed_by_Martin_Scorsese',
+    'Films_directed_by_Quentin_Tarantino',
+    'Films_directed_by_Stanley_Kubrick',
+    'Films_directed_by_Alfred_Hitchcock',
+    'Films_directed_by_Francis_Ford_Coppola',
+    'Films_directed_by_James_Cameron',
+    'Films_directed_by_Ridley_Scott',
+    'Films_directed_by_David_Fincher',
+    'Films_directed_by_Peter_Jackson',
+    'Films_directed_by_Robert_Zemeckis',
+    'Films_directed_by_Tim_Burton',
+    'Films_directed_by_the_Coen_brothers',
+    'Films_directed_by_George_Lucas',
+  ],
+  'prestige',
+  'none'
+);
+
+const MOVIE_ICONIC_DIRECTOR_CATEGORIES: CuratedWikiCategory[] = [
+  ...MOVIE_TIER1_DIRECTOR_CATEGORIES,
+  ...makeWikiCats(
+    [
+      'Films_directed_by_Denis_Villeneuve',
+      'Films_directed_by_Wes_Anderson',
+      'Films_directed_by_Clint_Eastwood',
+      'Films_directed_by_Billy_Wilder',
+      'Films_directed_by_Orson_Welles',
+      'Films_directed_by_Paul_Thomas_Anderson',
+      'Films_directed_by_John_Carpenter',
+      'Films_directed_by_Sam_Raimi',
+      'Films_directed_by_Danny_Boyle',
+      'Films_directed_by_Spike_Lee',
+      'Films_directed_by_David_Lynch',
+      'Films_directed_by_Darren_Aronofsky',
+      'Films_directed_by_Edgar_Wright',
+      'Films_directed_by_Guillermo_del_Toro',
+      'Films_directed_by_Sofia_Coppola',
+      'Films_directed_by_Damien_Chazelle',
+      'Films_directed_by_Greta_Gerwig',
+      'Films_directed_by_Jordan_Peele',
+    ],
+    'prestige',
+    'none'
+  ),
+];
+
+const MOVIE_STUDIO_CATEGORIES: CuratedWikiCategory[] = [
+  ...makeWikiCats(
+    [
+      'Warner_Bros._films',
+      'Universal_Pictures_films',
+      'Paramount_Pictures_films',
+      'Columbia_Pictures_films',
+      '20th_Century_Fox_films',
+      'Metro-Goldwyn-Mayer_films',
+    ],
+    'curated',
+    'large'
+  ),
+  ...makeWikiCats(
+    [
+      'New_Line_Cinema_films',
+      'Miramax_films',
+      'Focus_Features_films',
+      'A24_(company)_films',
+      'Blumhouse_Productions_films',
+    ],
+    'curated',
+    'medium'
+  ),
+  ...makeWikiCats(
+    [
+      'DreamWorks_Animation_films',
+      'Searchlight_Pictures_films',
+    ],
+    'curated',
+    'small'
+  ),
+];
+
+const MOVIE_GENRE_CATEGORIES: CuratedWikiCategory[] = [
+  ...makeWikiCats(
+    [
+      'American_romantic_comedy_films',
+      'American_crime_drama_films',
+      'British_drama_films',
+      'British_comedy_films',
+    ],
+    'curated',
+    'large'
+  ),
+  ...makeWikiCats(
+    [
+      'American_psychological_thriller_films',
+      'American_science_fiction_action_films',
+      'American_neo-noir_films',
+      'American_heist_films',
+      'American_coming-of-age_comedy-drama_films',
+      'American_war_films',
+      'American_superhero_films',
+      'American_horror_films',
+    ],
+    'curated',
+    'medium'
+  ),
+];
+
 const SPAN_APPROX_SIZE: Record<PrefixSpan, number> = {
   none: 20,
   small: 60,
@@ -439,12 +575,14 @@ const liveQueue: Record<WorkCategory, CulturalItem[]> = {
   music: [],
   books: [],
   art: [],
+  movies: [],
 };
 
 const liveDistractorBank: Record<WorkCategory, CulturalItem[]> = {
   music: [],
   books: [],
   art: [],
+  movies: [],
 };
 
 const inflightQueueRefills: Partial<Record<WorkCategory, Promise<void>>> = {};
@@ -522,6 +660,7 @@ export function toCanonicalWorkKey(
     rawCreator === 'acclaimed musician' ||
     rawCreator === 'acclaimed author' ||
     rawCreator === 'master painter' ||
+    rawCreator === 'acclaimed director' ||
     rawCreator === 'acclaimed creator';
   const normCreator = isGeneric ? '' : normalizeWorkPart(creator || '');
   return normCreator ? `${category}:${normTitle}::${normCreator}` : `${category}:${normTitle}`;
@@ -711,9 +850,14 @@ async function fetchJsonThrottled(url: string, retries: number = 3): Promise<any
 
 function cleanCreatorCandidate(raw: string): string {
   let out = (raw || '').trim();
-  // Strip verbose descriptor prefixes like "the Dutch writer Willem Frederik Hermans"
+  // Strip verbose descriptor prefixes like "the Dutch writer Willem Frederik Hermans" or "film director Christopher Nolan"
   out = out.replace(
-    /^(?:the\s+)?(?:[A-Za-zÀ-ÿ-]+\s+){0,2}(?:author|writer|novelist|poet|painter|artist|sculptor|musician|singer(?:-songwriter)?|songwriter|rapper|composer|producer|dj|rock band|pop band|metal band|jazz band|indie band|folk band|band|group|duo|trio|ensemble)\s+(?=[A-ZÀ-Ý])/i,
+    /^(?:the\s+)?(?:[A-Za-zÀ-ÿ-]+\s+){0,2}(?:author|writer|novelist|poet|painter|artist|sculptor|film director|filmmaker|director|musician|singer(?:-songwriter)?|songwriter|rapper|composer|producer|dj|rock band|pop band|metal band|jazz band|indie band|folk band|band|group|duo|trio|ensemble)\s+(?=[A-ZÀ-Ý])/i,
+    ''
+  );
+  // Strip trailing movie credits clauses like "and written by ..." or "starring ..."
+  out = out.replace(
+    /\s+(?:and\s+written|and\s+produced|from\s+a\s+screenplay|written\s+by|based\s+on|starring|who\s+co-wrote|who\s+wrote|co-written).*$/i,
     ''
   );
   // Normalize lowercase leading article like "the Mountain Goats" -> "The Mountain Goats"
@@ -725,6 +869,23 @@ function extractCreator(desc: string, extract: string, category: WorkCategory): 
   desc = (desc || '').trim();
   extract = (extract || '').trim();
 
+  // Pattern 0 (movies): "directed by <Director>" in extract or description
+  if (category === 'movies') {
+    const dirDesc = desc.match(/\b(?:directed\s+)?by\s+([^,.(]+)/i);
+    if (dirDesc) {
+      const candidate = cleanCreatorCandidate(dirDesc[1]);
+      if (candidate.length > 1 && candidate.length < 55) return candidate;
+    }
+    const firstSentenceFilm = extract.split(/[.?!]\s/)[0] || '';
+    const dirExt = firstSentenceFilm.match(
+      /\bdirected\s+by\s+(?:the\s+)?([A-Z][a-zA-ZÀ-ÿ0-9\s&.'-]+?)(?:,|\s+and\s+(?:written|produced|co-written|starring)|\s+from\s+a|\s+based\s+on|\s+written\s+by|\s+starring|\s*\(|$)/i
+    );
+    if (dirExt) {
+      const candidate = cleanCreatorCandidate(dirExt[1]);
+      if (candidate.length > 2 && candidate.length < 55) return candidate;
+    }
+  }
+
   // Pattern 1: "... by <Creator>" in description
   const byMatch = desc.match(/\bby\s+([^,.(]+)/i);
   if (byMatch) {
@@ -732,16 +893,16 @@ function extractCreator(desc: string, extract: string, category: WorkCategory): 
     if (candidate.length > 1 && candidate.length < 55) return candidate;
   }
 
-  // Pattern 2: "<Year> <Author> novel" / "<Year> <Painter> painting" in description
+  // Pattern 2: "<Year> <Author> novel" / "<Year> <Painter> painting" / "<Year> <Director> film" in description
   const prefixMatch = desc.match(
-    /^(?:\d{4}\s+)?([A-Z][a-zA-ZÀ-ÿ\s.'-]+?)\s+(?:novel|novella|book|painting|album|single|work)\b/
+    /^(?:\d{4}\s+)?([A-Z][a-zA-ZÀ-ÿ\s.'-]+?)\s+(?:novel|novella|book|painting|album|single|film|movie|work)\b/
   );
   if (prefixMatch) {
     const candidate = cleanCreatorCandidate(prefixMatch[1]);
     if (
       candidate.length > 2 &&
       candidate.length < 55 &&
-      !/^(?:studio|debut|live|soundtrack|compilation|self-titled|second|third|fourth|fifth|remix|greatest|oil|early|late|young|historical|science|dystopian|fantasy)$/i.test(
+      !/^(?:studio|debut|live|soundtrack|compilation|self-titled|second|third|fourth|fifth|remix|greatest|oil|early|late|young|historical|science|dystopian|fantasy|american|british|english|canadian|australian|irish|animated|epic|superhero|comedy|drama|horror|thriller|action|romantic|science fiction|crime|mystery|biographical|musical|adventure|documentary)$/i.test(
         candidate
       )
     ) {
@@ -752,7 +913,7 @@ function extractCreator(desc: string, extract: string, category: WorkCategory): 
   // Pattern 3: First sentence "<verb/workNoun> by <Creator>"
   const firstSentence = extract.split(/[.?!]\s/)[0] || '';
   const extBy = firstSentence.match(
-    /\b(?:written|painted|recorded|composed|created|executed|authored|sung|performed|novel|novella|book|album|single|song|ep|painting|portrait|fresco|mural|artwork|work)\s+by\s+(?:the\s+)?([A-Z][a-zA-ZÀ-ÿ0-9\s&.'-]+?)(?:,|\s+in\s+|\s+on\s+|\s+for\s+|\s+from\s+|\s+and\s+(?:published|released)|\s*\(|$)/i
+    /\b(?:written|painted|recorded|composed|created|executed|authored|sung|performed|directed|novel|novella|book|album|single|song|ep|painting|portrait|fresco|mural|artwork|film|movie|work)\s+by\s+(?:the\s+)?([A-Z][a-zA-ZÀ-ÿ0-9\s&.'-]+?)(?:,|\s+in\s+|\s+on\s+|\s+for\s+|\s+from\s+|\s+and\s+(?:published|released|written|produced)|\s*\(|$)/i
   );
   if (extBy) {
     const candidate = cleanCreatorCandidate(extBy[1]);
@@ -763,11 +924,11 @@ function extractCreator(desc: string, extract: string, category: WorkCategory): 
   const cleaned = desc
     .replace(/\b\d{4}\b/g, '')
     .replace(
-      /\b(?:studio album|debut studio album|novel|novella|painting|oil painting|oil on canvas|fresco|single|debut album|live album|book)\b/gi,
+      /\b(?:studio album|debut studio album|novel|novella|painting|oil painting|oil on canvas|fresco|single|debut album|live album|book|feature film|film|movie)\b/gi,
       ''
     )
     .trim();
-  if (cleaned.length > 2 && cleaned.length < 40 && !/\b(?:album|book|painting|work)\b/i.test(cleaned)) {
+  if (cleaned.length > 2 && cleaned.length < 40 && !/\b(?:album|book|painting|film|movie|work)\b/i.test(cleaned)) {
     return cleaned;
   }
 
@@ -775,13 +936,15 @@ function extractCreator(desc: string, extract: string, category: WorkCategory): 
     ? 'Acclaimed Musician'
     : category === 'books'
     ? 'Acclaimed Author'
+    : category === 'movies'
+    ? 'Acclaimed Director'
     : 'Master Painter';
 }
 
 function cleanWikipediaTitle(title: string): string {
   return title
     .replace(
-      /\s*\((?:[A-Za-z0-9À-ÿ.'\s-]{0,30}\s)?(?:album|novel|novella|painting|single|book|play|EP|song|band|musician|artist|series|trilogy|Toorop|Dal[íi]|Monet)\)\s*$/i,
+      /\s*\((?:[A-Za-z0-9À-ÿ.'\s-]{0,30}\s)?(?:\d{4}\s+)?(?:album|novel|novella|painting|single|book|play|EP|song|band|musician|artist|film|movie|series|trilogy|Toorop|Dal[íi]|Monet)\)\s*$/i,
       ''
     )
     .trim();
@@ -836,6 +999,17 @@ export function meetsNotabilityThreshold(
     return pageLength >= 22000 || (effectivePv7 >= 900 && pageLength >= 14000);
   }
 
+  if (category === 'movies') {
+    if (isNonEnglish) return false;
+    if (tier === 'prestige') {
+      return pageLength >= 9000 || (effectivePv7 >= 400 && pageLength >= 5500);
+    }
+    if (tier === 'curated') {
+      return pageLength >= 15000 || (effectivePv7 >= 600 && pageLength >= 9500);
+    }
+    return pageLength >= 22000 || (effectivePv7 >= 900 && pageLength >= 14000);
+  }
+
   // art
   if (isNonEnglish) {
     return pageLength >= 16000 || (effectivePv7 >= 600 && pageLength >= 10000);
@@ -861,7 +1035,7 @@ function isRelevantWorkPage(
   if (
     /^(?:Category:|File:|List of|History of|Timeline of|Index of|Outline of)/i.test(title) ||
     /\b(?:discography|bibliography|videography|filmography)\b/i.test(title) ||
-    /^(?:\d{4}\s+)?(?:Grammy|Latin Grammy|Brit|Juno|MTV|Billboard|American Music|Academy|Pulitzer|Man Booker|Booker|Nobel|Hugo|Nebula|Newbery|Caldecott|Mercury|Polaris)\s+(?:Award|Awards|Prize|Medal)\b/i.test(
+    /^(?:\d{4}\s+)?(?:Grammy|Latin Grammy|Brit|Juno|MTV|Billboard|American Music|Academy|Pulitzer|Man Booker|Booker|Nobel|Hugo|Nebula|Newbery|Caldecott|Mercury|Polaris|BAFTA|Golden Globe|Palme d'Or|Oscar)\s+(?:Award|Awards|Prize|Medal|for)\b/i.test(
       title.trim()
     )
   ) {
@@ -897,10 +1071,10 @@ function isRelevantWorkPage(
   }
 
   // Reject pure person biographies unless description explicitly refers to a creative work
-  const hasWorkNoun = /\b(?:album|single|song|ep|mixtape|soundtrack|record|novel|novella|book|story|play|poem|painting|portrait|fresco|mural|triptych|diptych|polyptych|altarpiece|watercolor|artwork|canvas|panel)\b/i.test(
+  const hasWorkNoun = /\b(?:album|single|song|ep|mixtape|soundtrack|record|novel|novella|book|story|play|poem|painting|portrait|fresco|mural|triptych|diptych|polyptych|altarpiece|watercolor|artwork|canvas|panel|film|movie)\b/i.test(
     descLower
   );
-  const looksLikeBioDesc = /\b(?:born\s+\d|1[4-9]\d{2}\s*[-–]\s*(?:1[4-9]\d{2}|20\d{2})|\d{4}[-–]\d{4}|painter|sculptor|novelist|author|writer|poet|singer|musician|rapper|bandleader)\b/i.test(
+  const looksLikeBioDesc = /\b(?:born\s+\d|1[4-9]\d{2}\s*[-–]\s*(?:1[4-9]\d{2}|20\d{2})|\d{4}[-–]\d{4}|painter|sculptor|novelist|author|writer|poet|singer|musician|rapper|bandleader|actor|actress|filmmaker|director|screenwriter)\b/i.test(
     descLower
   );
   if (looksLikeBioDesc && !hasWorkNoun) {
@@ -930,6 +1104,20 @@ function isRelevantWorkPage(
     return /\b(?:novel|novella|book|short story|fiction|romance|thriller|mystery|trilogy)\b/i.test(
       combined
     );
+  }
+  if (category === 'movies') {
+    if (
+      /\b(?:television series|tv series|miniseries|television film|tv special|video game|soundtrack album|film series|media franchise|short film|animated short|documentary series|web series)\b/i.test(
+        combined
+      ) ||
+      /\((?:film series|franchise|soundtrack|video game)\)\s*$/i.test(title.trim()) ||
+      /\bis\s+(?:a|an)\s+(?:\d{4}\s+)?(?:novel|novella|book|comic|manga|play|album|song)\b/i.test(
+        firstClause
+      )
+    ) {
+      return false;
+    }
+    return /\b(?:film|movie)\b/i.test(combined);
   }
   // art
   return /\b(?:painting|oil on|portrait|fresco|mural|triptych|diptych|polyptych|altarpiece|watercolor|canvas|panel|painted|pastel|gouache|tempera|artwork)\b/i.test(
@@ -1129,6 +1317,40 @@ function pickCategorySource(
     };
   }
 
+  if (concreteCategory === 'movies') {
+    if (effectiveTier === 1) {
+      if (roll < 0.55) return pickFromCuratedList(MOVIE_PRESTIGE_CATEGORIES, rng);
+      return pickFromCuratedList(MOVIE_TIER1_DIRECTOR_CATEGORIES, rng);
+    }
+    if (effectiveTier === 2) {
+      if (roll < 0.25) return pickFromCuratedList(MOVIE_PRESTIGE_CATEGORIES, rng);
+      if (roll < 0.65) return pickFromCuratedList(MOVIE_ICONIC_DIRECTOR_CATEGORIES, rng);
+      return pickFromCuratedList(MOVIE_STUDIO_CATEGORIES, rng);
+    }
+    if (effectiveTier === 3) {
+      if (roll < 0.45) return pickFromCuratedList(MOVIE_STUDIO_CATEGORIES, rng);
+      if (roll < 0.8) return pickFromCuratedList(MOVIE_GENRE_CATEGORIES, rng);
+      const year = Math.floor(rng() * (2024 - 1950 + 1)) + 1950;
+      return {
+        categoryName: `Category:${year}_English-language_films`,
+        tier: 'broad',
+        span: year >= 1985 ? 'large' : 'medium',
+        approxSize: year >= 1995 ? 750 : 320,
+        expectedYear: year,
+      };
+    }
+    if (roll < 0.35) return pickFromCuratedList(MOVIE_GENRE_CATEGORIES, rng);
+    if (roll < 0.55) return pickFromCuratedList(MOVIE_STUDIO_CATEGORIES, rng);
+    const year = Math.floor(rng() * (2024 - 1935 + 1)) + 1935;
+    return {
+      categoryName: `Category:${year}_English-language_films`,
+      tier: 'broad',
+      span: year >= 1985 ? 'large' : 'medium',
+      approxSize: year >= 1995 ? 750 : 320,
+      expectedYear: year,
+    };
+  }
+
   if (effectiveTier === 1) {
     if (roll < 0.55) return pickFromCuratedList(ART_PREMIER_MUSEUM_CATEGORIES, rng);
     return pickFromCuratedList(ART_ICONIC_MASTER_CATEGORIES, rng);
@@ -1213,6 +1435,8 @@ export function parseWikiBatchPageToItem(
   let isNonEnglish = false;
   if (concreteCategory === 'books') {
     if (hasNonEnglishTitleMarkers(cleanTitle, extract, 'books')) return null;
+  } else if (concreteCategory === 'movies') {
+    if (isNonEnglishFilm(cleanTitle, desc, extract)) return null;
   } else if (concreteCategory === 'music') {
     isNonEnglish = isNonEnglishAlbum(cleanTitle, desc, extract);
   } else {
@@ -1265,12 +1489,16 @@ export function parseWikiBatchPageToItem(
         ? 'Artist'
         : concreteCategory === 'books'
         ? 'Author'
+        : concreteCategory === 'movies'
+        ? 'Director'
         : 'Painter',
     itemType:
       concreteCategory === 'music'
         ? 'Album'
         : concreteCategory === 'books'
         ? 'Novel'
+        : concreteCategory === 'movies'
+        ? 'Film'
         : 'Painting',
     trivia: extract.slice(0, 220) + (extract.length > 220 ? '...' : ''),
     wikiExtract: extract,
@@ -1337,6 +1565,7 @@ const CURATED_YEAR_BY_SLUG: Record<WorkCategory, Map<string, number>> = {
   music: new Map(),
   books: new Map(),
   art: new Map(),
+  movies: new Map(),
 };
 for (const item of CULTURAL_ITEMS) {
   if (item.wikiSlug) {
@@ -1518,6 +1747,7 @@ const GENERIC_CREATORS = new Set([
   'acclaimed musician',
   'acclaimed author',
   'master painter',
+  'acclaimed director',
 ]);
 
 function isMeaningfulCreator(creator: string): boolean {
@@ -1574,6 +1804,7 @@ export function getLivePoolDistractors(category: Category): CulturalItem[] {
       ...liveDistractorBank.music,
       ...liveDistractorBank.books,
       ...liveDistractorBank.art,
+      ...liveDistractorBank.movies,
     ];
   }
   return [...liveDistractorBank[category]];
@@ -1761,6 +1992,7 @@ const popularityPool: Record<WorkCategory, PopularityBatchEntry[]> = {
   music: [],
   books: [],
   art: [],
+  movies: [],
 };
 const MAX_POPULARITY_POOL_CACHE = 48;
 
@@ -2090,7 +2322,7 @@ export async function getNextLiveRoundItem(
             if (fetched.length > 0) {
               storePopularityPoolEntries(pCat, fetched);
               const nextCand = fetched.find(e => !isWorkSeen(e.item, seenSlugs));
-              if (nextCand && (nextCand.item.category === 'music' || nextCand.item.category === 'books')) {
+              if (nextCand && nextCand.item.category !== 'art') {
                 void scanCoverForItem(nextCand.item, 'low');
               }
             }
@@ -2154,7 +2386,7 @@ export function prewarmLiveQueues(
           }).catch(() => []);
           if (batch.length > 0) {
             storePopularityPoolEntries(cat, batch);
-            if (cat === 'music' || cat === 'books') {
+            if (cat !== 'art') {
               const unseenTop = batch.filter(e => !isWorkSeen(e.item)).slice(0, 2);
               for (const entry of unseenTop) {
                 const resolvedEntry = await resolveSafeCoverWithBudget(entry.item, 1800);
@@ -2204,12 +2436,16 @@ export function manifestEntryToBaseItem(
         ? 'Artist'
         : entry.category === 'books'
         ? 'Author'
+        : entry.category === 'movies'
+        ? 'Director'
         : 'Painter',
     itemType:
       entry.category === 'music'
         ? 'Album'
         : entry.category === 'books'
         ? 'Novel'
+        : entry.category === 'movies'
+        ? 'Film'
         : 'Painting',
     trivia: `${entry.title} by ${entry.creator} (${entry.year}).`,
     altTitles: [entry.title, entry.slug.replace(/_/g, ' ')],
@@ -2247,9 +2483,9 @@ export async function buildMultiplayerLiveRoomPool(
   // Build ordered per-round category slots (interleaved evenly in Everything Mix)
   const roundCategories: WorkCategory[] = [];
   if (category === 'everything') {
-    const startOffset = Math.floor(Math.random() * 3);
+    const startOffset = Math.floor(Math.random() * WORK_CATEGORIES.length);
     for (let r = 0; r < targetRoundCount; r++) {
-      roundCategories.push(WORK_CATEGORIES[(r + startOffset) % 3]);
+      roundCategories.push(WORK_CATEGORIES[(r + startOffset) % WORK_CATEGORIES.length]);
     }
   } else {
     for (let r = 0; r < targetRoundCount; r++) {
@@ -2261,11 +2497,13 @@ export async function buildMultiplayerLiveRoomPool(
     music: [],
     books: [],
     art: [],
+    movies: [],
   };
   const fetchedSlugsByCat: Record<WorkCategory, Set<string>> = {
     music: new Set(),
     books: new Set(),
     art: new Set(),
+    movies: new Set(),
   };
 
   const canAcceptItem = (item: CulturalItem, allowRepeatCreator: boolean, allowSeen: boolean): boolean => {
@@ -2319,7 +2557,7 @@ export async function buildMultiplayerLiveRoomPool(
 
   // Pick each round R1..R5 / R1..R10 using the 4-tier progressive familiarity curve
   const rawRoundItems: CulturalItem[] = [];
-  const roundCounts: Record<WorkCategory, number> = { music: 0, books: 0, art: 0 };
+  const roundCounts: Record<WorkCategory, number> = { music: 0, books: 0, art: 0, movies: 0 };
 
   for (let r = 0; r < roundCategories.length; r++) {
     const workCat = roundCategories[r];
@@ -2380,7 +2618,9 @@ export async function buildMultiplayerLiveRoomPool(
         getDifficultyProgress(difficulty, gameMode, targetRoundCount - 1)) /
       2;
     const desiredFromCat =
-      category === 'everything' ? Math.ceil(targetDistractorCount / 3) + 2 : targetDistractorCount;
+      category === 'everything'
+        ? Math.ceil(targetDistractorCount / WORK_CATEGORIES.length) + 2
+        : targetDistractorCount;
     const availableCount = fetchedPoolByCat[workCat].filter(e =>
       canAcceptItem(e.item, true, false)
     ).length;
@@ -2390,7 +2630,7 @@ export async function buildMultiplayerLiveRoomPool(
           }
 
           const rawDistractorItems: CulturalItem[] = [];
-  const distractorCounts: Record<WorkCategory, number> = { music: 0, books: 0, art: 0 };
+  const distractorCounts: Record<WorkCategory, number> = { music: 0, books: 0, art: 0, movies: 0 };
 
   while (rawDistractorItems.length < targetDistractorCount) {
     const availableByCat = targetCats.filter(c =>
@@ -2674,6 +2914,8 @@ export async function hydrateMultiplayerChallenge(
         ? 'Acclaimed Musician'
         : entry.category === 'books'
         ? 'Acclaimed Author'
+        : entry.category === 'movies'
+        ? 'Acclaimed Director'
         : 'Master Painter');
 
     const coverChanged = Boolean(entry.coverChanged && entry.image);
@@ -3061,6 +3303,8 @@ async function resolveDeterministicMpDistractors(
         ? MUSIC_DISTRACTORS
         : workCat === 'books'
         ? BOOKS_DISTRACTORS
+        : workCat === 'movies'
+        ? MOVIES_DISTRACTORS
         : ART_DISTRACTORS;
     const offlineCombined: EasyDistractorMetadata[] = [
       ...CULTURAL_ITEMS.filter(it => it.category === workCat).map(it => ({

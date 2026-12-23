@@ -42,7 +42,7 @@ export const HelpModal: React.FC<HelpModalProps> = ({ isOpen, onClose }) => {
               1. WHAT YOU DO
             </h3>
             <p className="leading-relaxed">
-              Every round throws up a song cover, book cover, or painting. Call the year it came out and tell us what it is — the closer your guess, the bigger your score.
+              Every round throws up a song cover, book cover, painting, or movie poster. Call the year it came out and tell us what it is — the closer your guess, the bigger your score.
             </p>
           </div>
 
@@ -67,7 +67,7 @@ export const HelpModal: React.FC<HelpModalProps> = ({ isOpen, onClose }) => {
               3. COVERS &amp; ART
             </h3>
             <p className="leading-relaxed">
-              Music &amp; Book covers are scanned before display so spoiler text is blurred out while the artwork stays clear. Paintings stay crisp and you can click to zoom right in!
+              Music, Book &amp; Movie covers are scanned before display so spoiler text (title &amp; creator) is blurred out while the artwork stays clear. Paintings stay crisp and you can click to zoom right in!
             </p>
           </div>
 

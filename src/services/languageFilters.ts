@@ -113,6 +113,40 @@ export function isNonEnglishAlbum(
   return NON_ENGLISH_ALBUM_LANGUAGE_REGEX.test(intro);
 }
 
+const NON_ENGLISH_FILM_LANGUAGE_REGEX =
+  /\b(?:french|spanish|german|italian|japanese|korean|south korean|mandarin|cantonese|chinese|russian|polish|swedish|norwegian|danish|finnish|dutch|turkish|arabic|hindi|tamil|telugu|malayalam|kannada|marathi|punjabi|bengali|thai|vietnamese|indonesian|tagalog|filipino|greek|czech|hungarian|romanian|bulgarian|serbian|croatian|ukrainian|hebrew|persian|iranian|icelandic|portuguese|brazilian|mexican|argentine|colombian|chilean|taiwanese|hong kong)[- ]language\b|\b(?:hindi|tamil|telugu|malayalam|kannada|bollywood|tollywood|kollywood|anime|japanese animated)\b[^.]{0,30}\b(?:film|movie)\b/i;
+
+const FOREIGN_COUNTRY_FILM_REGEX =
+  /\bis\s+(?:a|an)\s+(?:19\d{2}|20\d{2})\s+(?:french|spanish|german|italian|japanese|korean|south korean|chinese|russian|soviet|polish|swedish|norwegian|danish|finnish|dutch|turkish|indian|hindi|tamil|telugu|malayalam|kannada|bengali|thai|vietnamese|indonesian|filipino|greek|czech|czechoslovak|hungarian|romanian|bulgarian|serbian|yugoslav|croatian|ukrainian|israeli|iranian|persian|icelandic|portuguese|brazilian|mexican|argentine|colombian|chilean|taiwanese|hong kong|belgian|swiss|austrian|egyptian|nigerian|senegalese|moroccan)\b[^.]{0,45}\b(?:film|movie)\b/i;
+
+const ENGLISH_COUNTRY_TOKEN_REGEX =
+  /\b(?:american|british|english|canadian|australian|irish|new zealand|scottish|welsh)\b/i;
+
+export function isNonEnglishFilm(
+  cleanTitle: string,
+  desc: string,
+  extract: string
+): boolean {
+  if (hasNonEnglishTitleMarkers(cleanTitle, extract, 'movies')) {
+    return true;
+  }
+  const intro = `${desc || ''} ${(extract || '').slice(0, 360)}`;
+  if (/\benglish[- ]language\b/i.test(intro)) {
+    return false;
+  }
+  if (NON_ENGLISH_FILM_LANGUAGE_REGEX.test(intro)) {
+    return true;
+  }
+  const firstSentence = (extract || '').split(/(?<=[.!?])\s/)[0] || '';
+  if (
+    FOREIGN_COUNTRY_FILM_REGEX.test(firstSentence) &&
+    !ENGLISH_COUNTRY_TOKEN_REGEX.test(firstSentence)
+  ) {
+    return true;
+  }
+  return false;
+}
+
 const TRANSLATED_SOURCE_LANGUAGES =
   'russian|french|german|spanish|italian|japanese|portuguese|swedish|norwegian|danish|dutch|polish|czech|hungarian|chinese|mandarin|korean|greek|ancient greek|turkish|hebrew|arabic|finnish|icelandic|catalan|romanian|serbian|croatian|ukrainian|yiddish|persian|hindi|bengali|urdu|latin|old norse|albanian|bulgarian|slovak|slovene|estonian|latvian|lithuanian';
 

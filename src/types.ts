@@ -1,4 +1,4 @@
-export type WorkCategory = 'music' | 'books' | 'art';
+export type WorkCategory = 'music' | 'books' | 'art' | 'movies';
 export type Category = WorkCategory | 'everything';
 export type Difficulty = 'easy' | 'normal' | 'hard';
 export type GameMode = 'classic' | 'forever';
@@ -28,8 +28,8 @@ export interface CulturalItem {
   genreOrMovement: string;
   hint1: string;
   hint2: string;
-  creatorType: 'Artist' | 'Author' | 'Painter' | 'Band';
-  itemType: 'Album' | 'Single' | 'Novel' | 'Play' | 'Painting' | 'Artwork';
+  creatorType: 'Artist' | 'Author' | 'Painter' | 'Band' | 'Director';
+  itemType: 'Album' | 'Single' | 'Novel' | 'Play' | 'Painting' | 'Artwork' | 'Film';
   trivia: string;
   altTitles?: string[];
   altCreators?: string[];

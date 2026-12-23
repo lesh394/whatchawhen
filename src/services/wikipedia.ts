@@ -1,5 +1,5 @@
 import { Category, CulturalItem, WorkCategory } from '../types';
-import { MUSIC_DISTRACTORS, BOOKS_DISTRACTORS, ART_DISTRACTORS } from './choices';
+import { MUSIC_DISTRACTORS, BOOKS_DISTRACTORS, ART_DISTRACTORS, MOVIES_DISTRACTORS } from './choices';
 
 export const MIN_SUGGESTION_RAW_CHARS = 5;
 export const MIN_SUGGESTION_MEANINGFUL_CHARS = 4;
@@ -126,7 +126,7 @@ export async function searchWikipediaTitles(
       .filter(title => !/\(\s*(?:c\.\s*)?(?:1[4-9]\d{2}|20[0-2]\d)\b/i.test(title))
       .map(title =>
         title
-          .replace(/\s*\((?:album|novel|painting|single|book|song|EP|work|play)\)\s*$/i, '')
+          .replace(/\s*\((?:(?:\d{4}\s+)?(?:film|movie)|album|novel|painting|single|book|song|EP|work|play)\)\s*$/i, '')
           .trim()
       )
       .filter(Boolean);
@@ -162,6 +162,7 @@ const DISTRACTOR_POOLS_BY_CATEGORY: Record<
   music: { entries: MUSIC_DISTRACTORS, itemType: 'Album', creatorType: 'Artist' },
   books: { entries: BOOKS_DISTRACTORS, itemType: 'Novel', creatorType: 'Author' },
   art: { entries: ART_DISTRACTORS, itemType: 'Painting', creatorType: 'Painter' },
+  movies: { entries: MOVIES_DISTRACTORS, itemType: 'Film', creatorType: 'Director' },
 };
 
 /**
@@ -211,7 +212,7 @@ export function getLocalSuggestions(category: Category, query: string, items: Cu
   }
 
   const activeWorkCategories: WorkCategory[] =
-    category === 'everything' ? ['music', 'books', 'art'] : [category];
+    category === 'everything' ? ['music', 'books', 'art', 'movies'] : [category];
 
   for (const workCat of activeWorkCategories) {
     const pool = DISTRACTOR_POOLS_BY_CATEGORY[workCat];
