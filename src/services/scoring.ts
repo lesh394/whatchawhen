@@ -146,19 +146,31 @@ export function checkMatch(
   return 'none';
 }
 
+function getYearEraScale(targetYear: number): number {
+  if (targetYear < 0) return 12;
+  if (targetYear < 1200) return 8;
+  if (targetYear < 1600) return 4;
+  if (targetYear < 1800) return 2;
+  return 1;
+}
+
 /**
- * TimeGuessr inverse-square decay formula scaled harshly by difficulty level.
+ * TimeGuessr inverse-square decay formula scaled by difficulty level and historical era.
  * Returns between 0 and 5,000 points.
  */
 export function calculateTimeguessrYearPoints(
   yearDelta: number,
-  difficulty: Difficulty = 'normal'
+  difficulty: Difficulty = 'normal',
+  targetYear: number = 2000
 ): number {
   const profile = TIMEGUESSR_DIFFICULTY_PROFILES[difficulty];
   if (yearDelta === 0) return 5000;
-  if (yearDelta > profile.maxYearDelta) return 0;
+  const eraScale = getYearEraScale(targetYear);
+  const k = profile.yearHalfLifeK * eraScale;
+  const maxYearDelta = profile.maxYearDelta * eraScale;
+  if (yearDelta > maxYearDelta) return 0;
 
-  const score = Math.round(5000 / (1 + (yearDelta / profile.yearHalfLifeK) ** 2));
+  const score = Math.round(5000 / (1 + (yearDelta / k) ** 2));
   return Math.max(0, Math.min(5000, score));
 }
 
@@ -174,7 +186,7 @@ export function evaluateRound(
 } {
   const profile = TIMEGUESSR_DIFFICULTY_PROFILES[difficulty];
   const yearDelta = Math.abs(guess.yearGuess - item.year);
-  const yearPoints = calculateTimeguessrYearPoints(yearDelta, difficulty);
+  const yearPoints = calculateTimeguessrYearPoints(yearDelta, difficulty, item.year);
 
   // Check creator & title match
   let creatorMatch = checkMatch(guess.rawGuess, item.creator, item.altCreators);

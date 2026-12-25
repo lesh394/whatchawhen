@@ -4,6 +4,7 @@ import { CATEGORY_THEMES } from '../config/themes';
 import { Trophy, Share2, RotateCcw, Check, Skull, Home, Swords, Copy, Link2, Users } from 'lucide-react';
 import confetti from 'canvas-confetti';
 import { sounds } from '../services/sound';
+import { formatYear } from '../services/yearFormat';
 import {
   MultiplayerChallenge,
   MultiplayerScoreSummary,
@@ -573,14 +574,14 @@ ${rows.join('\n')}${standLine}${challengeFooter}`;
                     {res.item.title}
                   </div>
                   <div className="text-[11px] font-pixel-body text-[#472209] truncate">
-                    by {res.item.creator} ({res.item.year})
+                    by {res.item.creator} ({formatYear(res.item.year)})
                   </div>
                 </div>
               </div>
 
               <div className="flex items-center justify-between sm:justify-end gap-4 sm:gap-5 w-full sm:w-auto border-t sm:border-t-0 border-[#7e4720]/30 pt-2 sm:pt-0 shrink-0">
                 <div className="text-left sm:text-right text-[10px] font-pixel-ui text-[#54280b] min-w-0">
-                  <div>Guessed: <strong>{res.guess.yearGuess}</strong> ({res.yearDelta === 0 ? 'Exact' : `${res.yearDelta}y off`})</div>
+                  <div>Guessed: <strong>{formatYear(res.guess.yearGuess)}</strong> ({res.yearDelta === 0 ? 'Exact' : `${res.yearDelta}y off`})</div>
                   <div className="truncate max-w-[180px] sm:max-w-[150px]">"{res.guess.rawGuess || 'None'}"</div>
                 </div>
 

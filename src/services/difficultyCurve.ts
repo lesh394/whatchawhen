@@ -7,16 +7,16 @@ export interface TierWeights {
   4: number;
 }
 
-const CLASSIC_RANGE: Record<Difficulty, { start: number; end: number }> = {
-  easy: { start: 0.0, end: 0.5 },
-  normal: { start: 0.04, end: 0.84 },
-  hard: { start: 0.18, end: 0.98 },
-};
-
-const FOREVER_RAMP: Record<Difficulty, { start: number; cap: number; tau: number }> = {
-  easy: { start: 0.0, cap: 0.84, tau: 14 },
-  normal: { start: 0.05, cap: 0.94, tau: 11 },
-  hard: { start: 0.18, cap: 1.0, tau: 8 },
+/**
+ * Stationary familiarity-tier probability weights used across ALL difficulties,
+ * game modes (Classic & Forever), and rounds so rarity never ramps over a run.
+ * Heavily favors iconic/well-known items while keeping rarer picks possible.
+ */
+export const STATIONARY_TIER_WEIGHTS: TierWeights = {
+  1: 0.56,
+  2: 0.29,
+  3: 0.11,
+  4: 0.04,
 };
 
 function clamp01(val: number): number {
@@ -24,78 +24,28 @@ function clamp01(val: number): number {
 }
 
 /**
- * Returns normalized obscurity progress in [0, 1] for a given difficulty, mode, and round:
- * - Classic/Normal fixed-length mode interpolates smoothly across totalRounds (default 5).
- * - Forever mode follows an exponential asymptotic ramp so early rounds feel approachable
- *   and late rounds scale smoothly without exhausting pools prematurely.
+ * Returns a stationary normalized depth in [0, 1] across all difficulties, modes, and rounds.
  */
 export function getCurveProgress(
-  difficulty: Difficulty,
-  gameMode: GameMode,
-  roundIndex: number,
-  totalRounds: number = 5
+  _difficulty: Difficulty,
+  _gameMode: GameMode,
+  _roundIndex: number,
+  _totalRounds: number = 5
 ): number {
-  const r = Math.max(0, Math.floor(roundIndex));
-  if (gameMode === 'classic') {
-    const denom = Math.max(1, Math.floor(totalRounds) - 1);
-    const t = clamp01(r / denom);
-    const { start, end } = CLASSIC_RANGE[difficulty];
-    return clamp01(start + (end - start) * t);
-  }
-  const { start, cap, tau } = FOREVER_RAMP[difficulty];
-  return clamp01(start + (cap - start) * (1 - Math.exp(-r / tau)));
+  return 0.18;
 }
 
 /**
- * Computes normalized probability weights over FamiliarityTier 1..4 for the current round.
- * Centered at 1 + 3 * progress with a smooth Gaussian spread (sigma = 0.72), keeping
- * Round 1 firmly in recognizable Tier 1 / Tier 2 territory while remaining randomized.
+ * Returns the exact same stationary probability weights over FamiliarityTier 1..4
+ * for every difficulty level, mode, and round.
  */
 export function getRoundTierWeights(
-  difficulty: Difficulty,
-  gameMode: GameMode,
-  roundIndex: number,
-  totalRounds: number = 5
+  _difficulty: Difficulty,
+  _gameMode: GameMode,
+  _roundIndex: number,
+  _totalRounds: number = 5
 ): TierWeights {
-  const r = Math.max(0, Math.floor(roundIndex));
-  const progress = getCurveProgress(difficulty, gameMode, r, totalRounds);
-  const centerTier = 1 + 3 * progress;
-  const sigma = 0.72;
-  const invTwoSigmaSq = 1 / (2 * sigma * sigma);
-
-  const raw: TierWeights = { 1: 0, 2: 0, 3: 0, 4: 0 };
-  for (const tier of [1, 2, 3, 4] as const) {
-    const d = tier - centerTier;
-    raw[tier] = Math.exp(-d * d * invTwoSigmaSq);
-  }
-
-  // Approachable opening rounds: avoid abrupt obscure picks right on Round 1
-  if (r === 0) {
-    if (difficulty === 'easy') {
-      raw[3] = 0;
-      raw[4] = 0;
-      raw[1] = Math.max(raw[1], 0.85);
-      raw[2] = Math.min(raw[2], 0.15);
-    } else if (difficulty === 'normal') {
-      raw[4] = 0;
-      raw[3] = Math.min(raw[3], 0.025);
-      raw[2] = Math.min(raw[2], 0.28);
-      raw[1] = Math.max(raw[1], 0.85);
-    }
-  } else if (r === 1 && difficulty === 'easy') {
-    raw[4] = 0;
-  }
-
-  const total = raw[1] + raw[2] + raw[3] + raw[4];
-  if (total <= 0) {
-    return { 1: 1, 2: 0, 3: 0, 4: 0 };
-  }
-  return {
-    1: raw[1] / total,
-    2: raw[2] / total,
-    3: raw[3] / total,
-    4: raw[4] / total,
-  };
+  return { ...STATIONARY_TIER_WEIGHTS };
 }
 
 /**
@@ -175,28 +125,122 @@ export function getStaticItemFamiliarityTier(
 }
 
 /**
- * Maps a sampled FamiliarityTier into a Wikipedia CirrusSearch offset depth in [0, 1].
+ * Maps a sampled FamiliarityTier into a Wikipedia CirrusSearch offset depth in [0, 1],
+ * biased toward shallower (more popular) results via u^1.4.
  */
 export function tierToSearchProgress(
   tier: FamiliarityTier,
   baseProgress: number,
   rng: () => number = Math.random
 ): number {
-  const u = clamp01(rng());
+  const u = Math.pow(clamp01(rng()), 1.4);
   let low = 0;
-  let high = 0.06;
+  let high = 0.05;
   if (tier === 2) {
-    low = 0.06;
-    high = 0.28;
+    low = 0.04;
+    high = 0.22;
   } else if (tier === 3) {
-    low = 0.25;
-    high = 0.62;
+    low = 0.2;
+    high = 0.55;
   } else if (tier === 4) {
-    low = 0.55;
-    high = 0.96;
+    low = 0.5;
+    high = 0.92;
   }
   const tierPos = low + (high - low) * u;
-  return clamp01(tierPos * 0.82 + clamp01(baseProgress) * 0.18);
+  return clamp01(tierPos * 0.85 + clamp01(baseProgress) * 0.15);
+}
+
+function lerp(a: number, b: number, t: number): number {
+  return a + (b - a) * clamp01(t);
+}
+
+/**
+ * Smooth category-specific recency multiplier favoring newer releases while
+ * keeping older classics and ancient books in the random pool.
+ */
+export function getRecencyMultiplier(category: WorkCategory, year: number): number {
+  if (!Number.isFinite(year)) return 1.0;
+
+  if (category === 'music') {
+    return lerp(0.55, 2.15, (year - 1950) / (2026 - 1950));
+  }
+  if (category === 'movies') {
+    return lerp(0.45, 2.2, (year - 1920) / (2026 - 1920));
+  }
+  if (category === 'books') {
+    if (year < 1600) return 0.55;
+    if (year < 1850) return lerp(0.75, 1.05, (year - 1600) / (1850 - 1600));
+    if (year < 1950) return lerp(1.05, 1.45, (year - 1850) / (1950 - 1850));
+    if (year < 2000) return lerp(1.45, 1.85, (year - 1950) / (2000 - 1950));
+    return lerp(1.85, 2.2, (year - 2000) / (2026 - 2000));
+  }
+  // art
+  if (year < 1750) return lerp(0.85, 1.05, (year - 1400) / (1750 - 1400));
+  if (year < 1900) return lerp(1.05, 1.4, (year - 1750) / (1900 - 1750));
+  return lerp(1.4, 1.85, (year - 1900) / (2026 - 1900));
+}
+
+export interface CandidateWeightInput {
+  category: WorkCategory;
+  tier?: FamiliarityTier;
+  year: number;
+  searchIndex?: number;
+  pageviews7d?: number;
+}
+
+const TIER_MULTIPLIER: Record<FamiliarityTier, number> = {
+  1: 3.2,
+  2: 1.8,
+  3: 0.7,
+  4: 0.25,
+};
+
+/**
+ * Combined popularity + recency selection weight used for weighted random sampling.
+ */
+export function computeCandidateSelectionWeight(input: CandidateWeightInput): number {
+  const tier = input.tier ?? 2;
+  const tierMult = TIER_MULTIPLIER[tier] ?? 1.0;
+  const idx = Math.max(1, Math.floor(input.searchIndex ?? 1));
+  const rankMult = 1 / (1 + Math.max(0, idx - 1) * 0.06);
+  const pv = input.pageviews7d ?? 0;
+  const pvMult =
+    pv > 0
+      ? 0.75 + 1.35 * clamp01((Math.log10(Math.max(10, pv)) - 1.5) / 2.8)
+      : 1.0;
+  const recencyMult = getRecencyMultiplier(input.category, input.year);
+  return Math.max(0.01, tierMult * rankMult * pvMult * recencyMult);
+}
+
+/**
+ * Samples one item randomly in proportion to getWeight(item).
+ */
+export function weightedSample<T>(
+  items: readonly T[],
+  getWeight: (item: T) => number,
+  rng: () => number = Math.random
+): T | null {
+  if (items.length === 0) return null;
+  if (items.length === 1) return items[0];
+
+  const weights: number[] = new Array(items.length);
+  let total = 0;
+  for (let i = 0; i < items.length; i++) {
+    const w = Math.max(0, Number(getWeight(items[i])) || 0);
+    weights[i] = w;
+    total += w;
+  }
+
+  if (total <= 0) {
+    return items[Math.floor(clamp01(rng()) * items.length)];
+  }
+
+  let threshold = clamp01(rng()) * total;
+  for (let i = 0; i < items.length; i++) {
+    threshold -= weights[i];
+    if (threshold <= 0) return items[i];
+  }
+  return items[items.length - 1];
 }
 
 export function expectedTierFromWeights(weights: TierWeights): number {

@@ -470,7 +470,11 @@ export function encodeChallengeToken(challenge: MultiplayerChallenge): string {
 
   for (const entry of manifest) {
     const catN = workCatToNum(entry.category) & 0x3;
-    const yearOff = Math.max(0, Math.min(1023, Math.round((entry.year || 1980) - 1400)));
+    const isAncientYear = entry.year < 1400;
+    const yearOff = isAncientYear
+      ? 0
+      : Math.max(0, Math.min(1023, Math.round((entry.year || 1980) - 1400)));
+    const ancientFlag = isAncientYear ? 0x0400 : 0;
 
     if (entry.pageId && entry.pageId > 0) {
       let coverKind = 0;
@@ -510,13 +514,19 @@ export function encodeChallengeToken(challenge: MultiplayerChallenge): string {
         }
       }
 
-      // 16 bits: [isPageId:1][cat:2][coverKind:2][unused:1][yearOffset:10]
-      w.u16((1 << 15) | (catN << 13) | (coverKind << 11) | yearOff);
+      // 16 bits: [isPageId:1][cat:2][coverKind:2][isAncientYear:1][yearOffset:10]
+      w.u16((1 << 15) | (catN << 13) | (coverKind << 11) | ancientFlag | yearOff);
+      if (isAncientYear) {
+        w.varuint(Math.max(0, Math.round(entry.year + 2000)));
+      }
       w.varuint(entry.pageId);
       if (coverPayload) coverPayload();
     } else {
       // Offline/legacy fallback entry without pageId
-      w.u16((catN << 13) | yearOff);
+      w.u16((catN << 13) | ancientFlag | yearOff);
+      if (isAncientYear) {
+        w.varuint(Math.max(0, Math.round(entry.year + 2000)));
+      }
       w.str(entry.slug);
       w.str(entry.creator);
       w.str(entry.title !== entry.slug.replace(/_/g, ' ') ? entry.title : '');
@@ -574,7 +584,8 @@ export function decodeChallengeToken(rawToken: string): MultiplayerChallenge | n
       const isPageId = (head & 0x8000) !== 0;
       const catN = (head >>> 13) & 0x3;
       const coverKind = (head >>> 11) & 0x3;
-      const year = 1400 + (head & 0x3ff);
+      const isAncientYear = (head & 0x0400) !== 0;
+      const year = isAncientYear ? r.varnum() - 2000 : 1400 + (head & 0x3ff);
       const entryCat = numToWorkCat(catN);
 
       if (isPageId) {
@@ -714,7 +725,7 @@ export function decodeChallengeManifest(rawToken: string): {
       if (!Array.isArray(row) || row.length < 4) continue;
       const slug = String(row[0] || '').trim();
       const creator = String(row[1] || 'Acclaimed Creator').trim();
-      const year = Math.max(1400, Math.min(2026, Math.round(Number(row[2]) || 1980)));
+      const year = Math.max(-1200, Math.min(2026, Math.round(Number(row[2]) || 1980)));
       const category = codeToCat(row[3]);
       const imageToken = row[4] ? String(row[4]) : '';
       const rawTitle = row[5] ? String(row[5]).trim() : '';

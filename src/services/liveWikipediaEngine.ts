@@ -8,6 +8,8 @@ import {
   deriveFamiliarityTier,
   getStaticItemFamiliarityTier,
   tierToSearchProgress,
+  computeCandidateSelectionWeight,
+  weightedSample,
 } from './difficultyCurve';
 import { resolveSafeBookCoverItem } from './bookCoverResolver';
 import { resolveSafeMusicCoverItem } from './musicCoverResolver';
@@ -209,6 +211,18 @@ const BOOK_PRESTIGE_CATEGORIES: CuratedWikiCategory[] = makeWikiCats(
     'Nebula_Award_for_Best_Novel–winning_works',
     'National_Book_Award_for_Fiction–winning_works',
     'Newbery_Medal–winning_works',
+  ],
+  'prestige',
+  'small'
+);
+
+const BOOK_EARLY_CLASSIC_CATEGORIES: CuratedWikiCategory[] = makeWikiCats(
+  [
+    'Epic_poems',
+    'Medieval_literature',
+    '16th-century_books',
+    '17th-century_books',
+    'Religious_texts',
   ],
   'prestige',
   'small'
@@ -886,8 +900,8 @@ function extractCreator(desc: string, extract: string, category: WorkCategory): 
     }
   }
 
-  // Pattern 1: "... by <Creator>" in description
-  const byMatch = desc.match(/\bby\s+([^,.(]+)/i);
+  // Pattern 1: "... by <Creator>" or "... attributed to <Creator>" in description
+  const byMatch = desc.match(/\b(?:by|attributed\s+to)\s+([^,.(]+)/i);
   if (byMatch) {
     const candidate = cleanCreatorCandidate(byMatch[1]);
     if (candidate.length > 1 && candidate.length < 55) return candidate;
@@ -910,10 +924,10 @@ function extractCreator(desc: string, extract: string, category: WorkCategory): 
     }
   }
 
-  // Pattern 3: First sentence "<verb/workNoun> by <Creator>"
+  // Pattern 3: First sentence "<verb/workNoun> by <Creator>" or "attributed to <Creator>"
   const firstSentence = extract.split(/[.?!]\s/)[0] || '';
   const extBy = firstSentence.match(
-    /\b(?:written|painted|recorded|composed|created|executed|authored|sung|performed|directed|novel|novella|book|album|single|song|ep|painting|portrait|fresco|mural|artwork|film|movie|work)\s+by\s+(?:the\s+)?([A-Z][a-zA-ZÀ-ÿ0-9\s&.'-]+?)(?:,|\s+in\s+|\s+on\s+|\s+for\s+|\s+from\s+|\s+and\s+(?:published|released|written|produced)|\s*\(|$)/i
+    /\b(?:attributed\s+to|(?:written|painted|recorded|composed|created|executed|authored|sung|performed|directed|novel|novella|book|album|single|song|ep|painting|portrait|fresco|mural|artwork|film|movie|work)\s+by)\s+(?:the\s+)?([A-Z][a-zA-ZÀ-ÿ0-9\s&.'-]+?)(?:,|\s+in\s+|\s+on\s+|\s+for\s+|\s+from\s+|\s+and\s+(?:published|released|written|produced)|\s*\(|$)/i
   );
   if (extBy) {
     const candidate = cleanCreatorCandidate(extBy[1]);
@@ -1071,7 +1085,7 @@ function isRelevantWorkPage(
   }
 
   // Reject pure person biographies unless description explicitly refers to a creative work
-  const hasWorkNoun = /\b(?:album|single|song|ep|mixtape|soundtrack|record|novel|novella|book|story|play|poem|painting|portrait|fresco|mural|triptych|diptych|polyptych|altarpiece|watercolor|artwork|canvas|panel|film|movie)\b/i.test(
+  const hasWorkNoun = /\b(?:album|single|song|ep|mixtape|soundtrack|record|novel|novella|book|story|play|poem|treatise|dialogue|scripture|religious text|religious texts|anthology|classic text|philosophical work|poetry|painting|portrait|fresco|mural|triptych|diptych|polyptych|altarpiece|watercolor|artwork|canvas|panel|film|movie)\b/i.test(
     descLower
   );
   const looksLikeBioDesc = /\b(?:born\s+\d|1[4-9]\d{2}\s*[-–]\s*(?:1[4-9]\d{2}|20\d{2})|\d{4}[-–]\d{4}|painter|sculptor|novelist|author|writer|poet|singer|musician|rapper|bandleader|actor|actress|filmmaker|director|screenwriter)\b/i.test(
@@ -1101,7 +1115,7 @@ function isRelevantWorkPage(
     ) {
       return false;
     }
-    return /\b(?:novel|novella|book|short story|fiction|romance|thriller|mystery|trilogy)\b/i.test(
+    return /\b(?:novel|novella|book|short story|fiction|romance|thriller|mystery|trilogy|epic poem|narrative poem|treatise|religious text|religious texts|anthology|dialogue|classic text|scripture|philosophical work|poetry|play)\b/i.test(
       combined
     );
   }
@@ -1129,14 +1143,56 @@ function extractYearFromWikiPage(
   rawTitle: string,
   desc: string,
   extract: string,
-  fallbackYear?: number
+  fallbackYear?: number,
+  category?: WorkCategory
 ): number | null {
-  const validYears = (text: string): number[] =>
-    (text.match(/\b(1[4-9]\d{2}|20[0-2]\d)\b/g) || [])
-      .map(y => parseInt(y, 10))
-      .filter(y => y >= 1400 && y <= 2026);
+  const allowAncient = category === 'books';
+  const minYear = allowAncient ? -1200 : 1400;
 
-  // 1. Wikipedia short description usually starts with exact year ("1978 novel by ...")
+  const parseAncientYear = (text: string): number | null => {
+    if (!allowAncient || !text) return null;
+    // Exact BCE / BC year: e.g. "375 BC", "c. 800 BCE", "500 BC"
+    const bceMatch = text.match(/\b(?:c\.?\s*|circa\s*|around\s*|ca\.?\s*)?(\d{1,4})\s*(?:BCE|BC)\b/i);
+    if (bceMatch) {
+      const y = -parseInt(bceMatch[1], 10);
+      if (y >= minYear && y < 0) return y;
+    }
+    // Century BCE / BC: e.g. "5th-century BC", "8th century BCE"
+    const bceCentury = text.match(/\b(\d{1,2})(?:st|nd|rd|th)[-\s]+century\s*(?:BCE|BC)\b/i);
+    if (bceCentury) {
+      const c = parseInt(bceCentury[1], 10);
+      if (c >= 1 && c <= 12) {
+        const y = -((c - 1) * 100 + 50);
+        if (y >= minYear && y < 0) return y;
+      }
+    }
+    // Explicit AD / CE year: e.g. "180 CE", "AD 180"
+    const ceAfter = text.match(/\b(\d{1,4})\s*(?:CE|AD)\b/i);
+    if (ceAfter) {
+      const y = parseInt(ceAfter[1], 10);
+      if (y >= 1 && y <= 2026) return y;
+    }
+    const ceBefore = text.match(/\b(?:AD|CE)\s*(\d{1,4})\b/i);
+    if (ceBefore) {
+      const y = parseInt(ceBefore[1], 10);
+      if (y >= 1 && y <= 2026) return y;
+    }
+    return null;
+  };
+
+  const validYears = (text: string): number[] =>
+    (allowAncient
+      ? text.match(/\b(?:[1-9]\d{2}|1\d{3}|20[0-2]\d)\b/g) || []
+      : text.match(/\b(1[4-9]\d{2}|20[0-2]\d)\b/g) || []
+    )
+      .map(y => parseInt(y, 10))
+      .filter(y => y !== 0 && y >= minYear && y <= 2026);
+
+  // 1. Wikipedia short description usually starts with exact year ("1978 novel by ...", "5th-century BC treatise")
+  const descAncient = parseAncientYear(desc || '');
+  if (descAncient !== null) {
+    return descAncient;
+  }
   const descYears = validYears(desc || '');
   if (descYears.length > 0) {
     return descYears[0];
@@ -1152,17 +1208,28 @@ function extractYearFromWikiPage(
   body = body.replace(/\(\s*(?:c\.\s*)?1[3-9]\d{2}\s*[-–—]\s*(?:1[3-9]\d{2}|20[0-2]\d)\s*\)/g, '');
 
   const explicitMatch = body.match(
-    /\b(?:published|released|painted|completed|created|written|recorded|issued|executed|finished|dated|produced)\s+(?:in|around|c\.?|circa|ca\.?|on|during|between)?\s*(?:[A-Za-z]+\s+\d{0,2},?\s*)?\b(1[4-9]\d{2}|20[0-2]\d)\b/i
+    allowAncient
+      ? /\b(?:published|released|painted|completed|created|written|recorded|issued|executed|finished|dated|produced|authored|composed)\s+(?:in|around|c\.?|circa|ca\.?|on|during|between)?\s*(?:[A-Za-z]+\s+\d{0,2},?\s*)?\b([1-9]\d{2}|1\d{3}|20[0-2]\d)\b/i
+      : /\b(?:published|released|painted|completed|created|written|recorded|issued|executed|finished|dated|produced)\s+(?:in|around|c\.?|circa|ca\.?|on|during|between)?\s*(?:[A-Za-z]+\s+\d{0,2},?\s*)?\b(1[4-9]\d{2}|20[0-2]\d)\b/i
   );
   if (explicitMatch) {
     const yr = parseInt(explicitMatch[1], 10);
-    if (yr >= 1400 && yr <= 2026) return yr;
+    if (yr !== 0 && yr >= minYear && yr <= 2026) return yr;
   }
 
   const isYearMatch = body.match(/\bis\s+(?:a|an)\s+(?:c\.?\s*)?(1[4-9]\d{2}|20[0-2]\d)\b/i);
   if (isYearMatch) {
     const yr = parseInt(isYearMatch[1], 10);
     if (yr >= 1400 && yr <= 2026) return yr;
+  }
+
+  if (allowAncient && fallbackYear !== undefined && fallbackYear < 1400 && fallbackYear >= minYear) {
+    return fallbackYear;
+  }
+
+  const bodyAncient = parseAncientYear(body.slice(0, 260));
+  if (bodyAncient !== null) {
+    return bodyAncient;
   }
 
   const bodyYears = validYears(body.slice(0, 260));
@@ -1263,7 +1330,7 @@ function pickCategorySource(
     if (effectiveTier === 3) {
       if (roll < 0.5) return pickFromCuratedList(MUSIC_LABEL_CATEGORIES, rng);
       if (roll < 0.78) return pickFromCuratedList(MUSIC_STUDIO_PRODUCER_CATEGORIES, rng);
-      const year = Math.floor(rng() * (2024 - 1965 + 1)) + 1965;
+      const year = Math.floor((1 - Math.pow(rng(), 2.2)) * (2024 - 1965 + 1)) + 1965;
       return {
         categoryName: `Category:${year}_albums`,
         tier: 'broad',
@@ -1274,7 +1341,7 @@ function pickCategorySource(
     }
     if (roll < 0.35) return pickFromCuratedList(MUSIC_LABEL_CATEGORIES, rng);
     if (roll < 0.6) return pickFromCuratedList(MUSIC_STUDIO_PRODUCER_CATEGORIES, rng);
-    const year = Math.floor(rng() * (2024 - 1958 + 1)) + 1958;
+    const year = Math.floor((1 - Math.pow(rng(), 2.2)) * (2024 - 1958 + 1)) + 1958;
     return {
       categoryName: `Category:${year}_albums`,
       tier: 'broad',
@@ -1286,18 +1353,20 @@ function pickCategorySource(
 
   if (concreteCategory === 'books') {
     if (effectiveTier === 1) {
-      if (roll < 0.5) return pickFromCuratedList(BOOK_PRESTIGE_CATEGORIES, rng);
+      if (roll < 0.1) return pickFromCuratedList(BOOK_EARLY_CLASSIC_CATEGORIES, rng);
+      if (roll < 0.55) return pickFromCuratedList(BOOK_PRESTIGE_CATEGORIES, rng);
       return pickFromCuratedList(BOOK_TIER1_ADAPTED_CATEGORIES, rng);
     }
     if (effectiveTier === 2) {
-      if (roll < 0.25) return pickFromCuratedList(BOOK_PRESTIGE_CATEGORIES, rng);
-      if (roll < 0.78) return pickFromCuratedList(BOOK_ADAPTED_CATEGORIES, rng);
+      if (roll < 0.1) return pickFromCuratedList(BOOK_EARLY_CLASSIC_CATEGORIES, rng);
+      if (roll < 0.3) return pickFromCuratedList(BOOK_PRESTIGE_CATEGORIES, rng);
+      if (roll < 0.8) return pickFromCuratedList(BOOK_ADAPTED_CATEGORIES, rng);
       return pickFromCuratedList(BOOK_GENRE_CATEGORIES, rng);
     }
     if (effectiveTier === 3) {
       if (roll < 0.4) return pickFromCuratedList(BOOK_TIER2_ADAPTED_CATEGORIES, rng);
       if (roll < 0.76) return pickFromCuratedList(BOOK_GENRE_CATEGORIES, rng);
-      const year = Math.floor(rng() * (2024 - 1920 + 1)) + 1920;
+      const year = Math.floor((1 - Math.pow(rng(), 2.2)) * (2024 - 1920 + 1)) + 1920;
       return {
         categoryName: `Category:${year}_English-language_novels`,
         tier: 'broad',
@@ -1307,7 +1376,7 @@ function pickCategorySource(
       };
     }
     if (roll < 0.45) return pickFromCuratedList(BOOK_GENRE_CATEGORIES, rng);
-    const year = Math.floor(rng() * (2024 - 1900 + 1)) + 1900;
+    const year = Math.floor((1 - Math.pow(rng(), 2.2)) * (2024 - 1900 + 1)) + 1900;
     return {
       categoryName: `Category:${year}_English-language_novels`,
       tier: 'broad',
@@ -1330,7 +1399,7 @@ function pickCategorySource(
     if (effectiveTier === 3) {
       if (roll < 0.45) return pickFromCuratedList(MOVIE_STUDIO_CATEGORIES, rng);
       if (roll < 0.8) return pickFromCuratedList(MOVIE_GENRE_CATEGORIES, rng);
-      const year = Math.floor(rng() * (2024 - 1950 + 1)) + 1950;
+      const year = Math.floor((1 - Math.pow(rng(), 2.2)) * (2024 - 1950 + 1)) + 1950;
       return {
         categoryName: `Category:${year}_English-language_films`,
         tier: 'broad',
@@ -1341,7 +1410,7 @@ function pickCategorySource(
     }
     if (roll < 0.35) return pickFromCuratedList(MOVIE_GENRE_CATEGORIES, rng);
     if (roll < 0.55) return pickFromCuratedList(MOVIE_STUDIO_CATEGORIES, rng);
-    const year = Math.floor(rng() * (2024 - 1935 + 1)) + 1935;
+    const year = Math.floor((1 - Math.pow(rng(), 2.2)) * (2024 - 1935 + 1)) + 1935;
     return {
       categoryName: `Category:${year}_English-language_films`,
       tier: 'broad',
@@ -1457,7 +1526,7 @@ export function parseWikiBatchPageToItem(
     return null;
   }
 
-  const finalYear = extractYearFromWikiPage(rawTitle, desc, extract, expectedYear);
+  const finalYear = extractYearFromWikiPage(rawTitle, desc, extract, expectedYear, concreteCategory);
   if (finalYear === null) return null;
 
   const slug = rawTitle.replace(/\s+/g, '_');
@@ -1603,6 +1672,7 @@ export interface PopularityBatchEntry {
   tier: FamiliarityTier;
   searchIndex: number; // 1-based popularity rank inside the category slice
   categoryName: string;
+  pageviews7d?: number;
 }
 
 export async function fetchPopularityBatch(
@@ -1705,6 +1775,7 @@ export async function fetchPopularityBatch(
       tier,
       searchIndex,
       categoryName: source.categoryName,
+      pageviews7d: pv7,
     });
   }
 
@@ -1712,10 +1783,15 @@ export async function fetchPopularityBatch(
 }
 
 function pickFromPopularityEntries<
-  T extends { item: CulturalItem; searchIndex: number; tier?: FamiliarityTier },
+  T extends {
+    item: CulturalItem;
+    searchIndex: number;
+    tier?: FamiliarityTier;
+    pageviews7d?: number;
+  },
 >(
   entries: readonly T[],
-  progress: number,
+  _progress: number,
   rng: () => number = Math.random,
   targetTier?: FamiliarityTier
 ): T | null {
@@ -1736,11 +1812,18 @@ function pickFromPopularityEntries<
     }
   }
 
-  const sorted = [...pool].sort((a, b) => a.searchIndex - b.searchIndex);
-  // Randomize across a healthy top window so early rounds are iconic AND varied every run
-  const poolWidth =
-    targetTier === 1 || progress < 0.15 ? Math.min(8, sorted.length) : Math.min(12, sorted.length);
-  return sorted[Math.floor(rng() * poolWidth)];
+  return weightedSample(
+    pool,
+    e =>
+      computeCandidateSelectionWeight({
+        category: e.item.category,
+        tier: e.tier ?? e.item.familiarityTier ?? targetTier ?? 2,
+        year: e.item.year,
+        searchIndex: e.searchIndex,
+        pageviews7d: e.pageviews7d,
+      }),
+    rng
+  );
 }
 
 const GENERIC_CREATORS = new Set([
@@ -1995,6 +2078,12 @@ const popularityPool: Record<WorkCategory, PopularityBatchEntry[]> = {
   movies: [],
 };
 const MAX_POPULARITY_POOL_CACHE = 48;
+const lastPickedWikiCategory: Record<WorkCategory, string> = {
+  music: '',
+  books: '',
+  art: '',
+  movies: '',
+};
 
 function storePopularityPoolEntries(
   cat: WorkCategory,
@@ -2135,11 +2224,29 @@ export async function getNextLiveRoundItem(
       const eligible = popularityPool[concreteCategory].filter(e =>
         allowCrossSessionSeen ? !isBlockedInRun(e.item) : !isWorkSeen(e.item, seenSlugs)
       );
-      const inBand = eligible.filter(
-        e => e.tier === targetTier || Math.abs(e.progress - targetProgress) <= 0.14
+      const lastCat = lastPickedWikiCategory[concreteCategory];
+      const exactTierDiverse = eligible.filter(
+        e => e.tier === targetTier && (!lastCat || e.categoryName !== lastCat)
       );
-      const chosenEntry = pickFromPopularityEntries(inBand, targetProgress, Math.random, targetTier);
+      const exactTierAny = allowCrossSessionSeen
+        ? eligible.filter(e => e.tier === targetTier)
+        : [];
+      const fallbackPool =
+        exactTierDiverse.length > 0
+          ? exactTierDiverse
+          : exactTierAny.length > 0
+          ? exactTierAny
+          : allowCrossSessionSeen
+          ? eligible
+          : [];
+      const chosenEntry = pickFromPopularityEntries(
+        fallbackPool,
+        targetProgress,
+        Math.random,
+        targetTier
+      );
       if (!chosenEntry) return null;
+      lastPickedWikiCategory[concreteCategory] = chosenEntry.categoryName;
       popularityPool[concreteCategory] = popularityPool[concreteCategory].filter(
         e => e.item.wikiSlug.toLowerCase() !== chosenEntry.item.wikiSlug.toLowerCase()
       );
@@ -2164,6 +2271,7 @@ export async function getNextLiveRoundItem(
             unseenBatch.length > 0 ? unseenBatch : batch.filter(e => !isBlockedInRun(e.item));
           const picked = pickFromPopularityEntries(poolBatch, targetProgress, Math.random, targetTier);
           if (picked) {
+            lastPickedWikiCategory[concreteCategory] = picked.categoryName;
             popularityPool[concreteCategory] = popularityPool[concreteCategory].filter(
               e => e.item.wikiSlug.toLowerCase() !== picked.item.wikiSlug.toLowerCase()
             );
@@ -2235,7 +2343,17 @@ export async function getNextLiveRoundItem(
       it => Math.abs((staticTierCache.get(it.id) ?? 2) - targetTier) <= 1
     );
     const pool = tierMatches.length > 0 ? tierMatches : basePool;
-    const fallback = pool[Math.floor(Math.random() * pool.length)];
+    const fallback =
+      weightedSample(
+        pool,
+        it =>
+          computeCandidateSelectionWeight({
+            category: it.category,
+            tier: staticTierCache.get(it.id) ?? 2,
+            year: it.year,
+          }),
+        Math.random
+      ) ?? pool[0];
 
     let resolvedFallback: CulturalItem = {
       ...fallback,

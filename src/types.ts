@@ -29,7 +29,21 @@ export interface CulturalItem {
   hint1: string;
   hint2: string;
   creatorType: 'Artist' | 'Author' | 'Painter' | 'Band' | 'Director';
-  itemType: 'Album' | 'Single' | 'Novel' | 'Play' | 'Painting' | 'Artwork' | 'Film';
+  itemType:
+    | 'Album'
+    | 'Single'
+    | 'Novel'
+    | 'Play'
+    | 'Painting'
+    | 'Artwork'
+    | 'Film'
+    | 'Epic Poem'
+    | 'Narrative Poem'
+    | 'Treatise'
+    | 'Religious Text'
+    | 'Philosophical Text'
+    | 'Philosophical Work'
+    | 'Dialogue';
   trivia: string;
   altTitles?: string[];
   altCreators?: string[];

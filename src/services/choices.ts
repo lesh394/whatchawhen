@@ -259,6 +259,13 @@ export const BOOKS_DISTRACTORS = [
   { title: 'The Divine Comedy', creator: 'Dante Alighieri' },
   { title: 'The Odyssey', creator: 'Homer' },
   { title: 'The Iliad', creator: 'Homer' },
+  { title: 'The Art of War', creator: 'Sun Tzu' },
+  { title: 'Bible', creator: 'Various authors' },
+  { title: 'Tao Te Ching', creator: 'Laozi' },
+  { title: 'Republic', creator: 'Plato' },
+  { title: 'Meditations', creator: 'Marcus Aurelius' },
+  { title: 'Beowulf', creator: 'Anonymous' },
+  { title: 'The Prince', creator: 'Niccolò Machiavelli' },
   { title: 'Hamlet', creator: 'William Shakespeare' },
   { title: 'Macbeth', creator: 'William Shakespeare' },
 ];
@@ -535,9 +542,25 @@ export function generateEasyOptions(
       : targetItem.category === 'movies'
       ? Math.min(1920, targetItem.year)
       : targetItem.category === 'books'
-      ? Math.min(1600, targetItem.year)
+      ? Math.min(-1200, targetItem.year)
       : Math.min(1400, targetItem.year);
   const maxYearBound = 2026;
+
+  const skipZeroYear = (yr: number): number => {
+    if (yr !== 0) return yr;
+    return targetItem.year < 0 ? -1 : 1;
+  };
+
+  const eraOffsetScale =
+    targetItem.year < 0
+      ? 10
+      : targetItem.year < 1200
+      ? 6
+      : targetItem.year < 1600
+      ? 3
+      : targetItem.year < 1800
+      ? 1.5
+      : 1;
 
   const yearsSet = new Set<number>();
   yearsSet.add(targetItem.year);
@@ -565,17 +588,22 @@ export function generateEasyOptions(
     [-29, -17, -7],
   ];
 
-  const validCombos = offsetCombos.filter(combo =>
+  const scaledCombos = offsetCombos.map(combo =>
+    combo.map(off => Math.round(off * eraOffsetScale))
+  );
+
+  const validCombos = scaledCombos.filter(combo =>
     combo.every(
       off => targetItem.year + off >= catMinYear && targetItem.year + off <= maxYearBound
     )
   );
-  const comboPool = validCombos.length > 0 ? validCombos : offsetCombos;
+  const comboPool = validCombos.length > 0 ? validCombos : scaledCombos;
   const chosenCombo = comboPool[Math.floor(yearRng() * comboPool.length)];
-  const jitter = () => Math.floor(yearRng() * 5) - 2; // -2 to +2 jitter
+  const jitterSpan = Math.max(2, Math.round(2 * eraOffsetScale));
+  const jitter = () => Math.floor(yearRng() * (jitterSpan * 2 + 1)) - jitterSpan;
 
   for (const off of chosenCombo) {
-    const candidate = targetItem.year + off + jitter();
+    const candidate = skipZeroYear(targetItem.year + off + jitter());
     if (candidate >= catMinYear && candidate <= maxYearBound && !yearsSet.has(candidate)) {
       yearsSet.add(candidate);
     }
@@ -583,10 +611,11 @@ export function generateEasyOptions(
 
   // Fallback random nearby years first (clamped to category range), then full category span
   let nearbyAttempts = 0;
+  const nearbyRadius = Math.max(30, Math.round(30 * eraOffsetScale));
   while (yearsSet.size < 4 && nearbyAttempts < 40) {
     nearbyAttempts++;
-    const delta = Math.floor(yearRng() * 61) - 30;
-    const candidate = targetItem.year + delta;
+    const delta = Math.floor(yearRng() * (nearbyRadius * 2 + 1)) - nearbyRadius;
+    const candidate = skipZeroYear(targetItem.year + delta);
     if (candidate >= catMinYear && candidate <= maxYearBound && !yearsSet.has(candidate)) {
       yearsSet.add(candidate);
     }
@@ -594,7 +623,7 @@ export function generateEasyOptions(
 
   while (yearsSet.size < 4) {
     const span = Math.max(10, maxYearBound - catMinYear + 1);
-    const randomYear = catMinYear + Math.floor(yearRng() * span);
+    const randomYear = skipZeroYear(catMinYear + Math.floor(yearRng() * span));
     if (!yearsSet.has(randomYear)) {
       yearsSet.add(randomYear);
     }
@@ -943,6 +972,11 @@ const WIKI_BOILERPLATE_CLUE_PATTERNS =
   /^(?:(?:a|an|the)\s+)?(?:\d+(?:st|nd|rd|th)\s+)?(?:studio album|debut album|live album|album|single|song|ep|novel|debut novel|book|painting|oil on canvas painting|oil painting|fresco|work)\b/i;
 
 export function getBroadEraLabel(year: number): string {
+  if (year < -500) return 'Ancient World (Early Antiquity)';
+  if (year < 0) return 'Classical Antiquity (BCE)';
+  if (year < 500) return 'Late Antiquity (CE)';
+  if (year < 1000) return 'Early Middle Ages';
+  if (year < 1300) return 'High Middle Ages';
   if (year < 1500) return 'Late Medieval / Early Renaissance';
   if (year < 1600) return '16th-Century Era';
   if (year < 1700) return '17th-Century Era';
@@ -966,7 +1000,7 @@ export function stripYearSpoilers(text: string, targetYear?: number): string {
 
   const months =
     '(?:january|february|march|april|may|june|july|august|september|october|november|december)';
-  const yearToken = '(?:1[4-9]\\d{2}|20[0-2]\\d)s?';
+  const yearToken = '(?:(?:c\\.\\s*)?\\d{1,4}\\s*(?:bce|bc|ce|ad)|1[0-9]{3}s?|20[0-2]\\ds?)';
   const singleDate = `(?:${months}(?:\\s+\\d{1,2})?|\\d{1,2}\\s+${months})`;
   const multiDate = `(?:${singleDate}(?:(?:,\\s*|\\s+(?:and|to)\\s+|\\s*[-–—]\\s*)${singleDate})*)`;
   const optionalMultiDatePrefix = `(?:${multiDate},?\\s+)?`;
@@ -1000,7 +1034,15 @@ export function stripYearSpoilers(text: string, targetYear?: number): string {
     .replace(new RegExp(`(?:${optionalMultiDatePrefix})?\\b${yearToken}\\b`, 'gi'), '');
 
   if (targetYear && Number.isFinite(targetYear)) {
-    cleaned = cleaned.replace(new RegExp(`\\b${targetYear}s?\\b`, 'g'), '');
+    const absY = Math.abs(Math.round(targetYear));
+    if (targetYear < 0) {
+      cleaned = cleaned.replace(new RegExp(`\\b${absY}\\s*(?:bce|bc)\\b`, 'gi'), '');
+    } else if (targetYear < 1000) {
+      cleaned = cleaned.replace(new RegExp(`\\b${absY}\\s*(?:ce|ad)\\b`, 'gi'), '');
+      cleaned = cleaned.replace(new RegExp(`\\b(?:ce|ad)\\s*${absY}\\b`, 'gi'), '');
+    } else {
+      cleaned = cleaned.replace(new RegExp(`\\b${absY}s?\\b`, 'g'), '');
+    }
   }
 
   return cleaned

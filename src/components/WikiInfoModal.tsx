@@ -1,6 +1,7 @@
 import React from 'react';
 import { X, ExternalLink, BookOpen } from 'lucide-react';
 import { CulturalItem } from '../types';
+import { formatYear } from '../services/yearFormat';
 
 interface WikiInfoModalProps {
   isOpen: boolean;
@@ -38,7 +39,7 @@ export const WikiInfoModal: React.FC<WikiInfoModalProps> = ({
                   WIKIPEDIA ARCHIVE
                 </h3>
                 <div className="text-[9px] font-pixel-ui text-[#804a23] break-words">
-                  {item.title} ({item.year}) • by {item.creator}
+                  {item.title} ({formatYear(item.year)}) • by {item.creator}
                 </div>
               </div>
             </div>

@@ -146,7 +146,7 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({
                 <span>Books</span>
                 <EyeOff className="w-2.5 h-2.5 sm:w-3 sm:h-3 text-amber-300 shrink-0" />
               </span>
-              <span className="text-[8px] sm:text-[9px] font-pixel-ui opacity-75 whitespace-nowrap">1600 - 2026</span>
+              <span className="text-[8px] sm:text-[9px] font-pixel-ui opacity-75 whitespace-nowrap">1200 BCE - 2026</span>
             </div>
 
             {/* Art */}
@@ -297,7 +297,7 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({
                   rules: [
                     'Choose the year and work from 4 options.',
                     'Super forgiving if your year guess is a bit off.',
-                    'Starts with the most iconic works and ramps harder each round.'
+                    'Same random pool odds every round — popular and newer picks show up most often.'
                   ]
                 })}
                 className="absolute top-1 right-1 p-1 sm:p-0.5 bg-black/40 hover:bg-black/70 rounded-full text-emerald-300 z-10"
@@ -331,7 +331,7 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({
                   rules: [
                     'Pick the title & creator from 4 choices.',
                     'Slide or type the release year — tighter scoring than Easy.',
-                    'Every level starts with well-known picks and gets harder each round.',
+                    'Same random pool odds every round — popular and newer picks show up most often.',
                     '1 free hint per run — need more? Watch a quick goofy ad.'
                   ]
                 })}
@@ -366,7 +366,7 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({
                   rules: [
                     'Your year has to be really close or you get nothing.',
                     'No partial credit for half-remembered names.',
-                    'Zero hints, no choices, and harder picks each round.'
+                    'Zero hints, no choices, and the same popular-and-recent-weighted random odds.'
                   ]
                 })}
                 className="absolute top-1 right-1 p-1 sm:p-0.5 bg-black/40 hover:bg-black/70 rounded-full text-rose-300 z-10"

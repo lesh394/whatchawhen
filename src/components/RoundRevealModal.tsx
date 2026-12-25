@@ -3,6 +3,7 @@ import { RoundResult, GameMode } from '../types';
 import { ArrowRight, Calendar, Skull, Flame, Info } from 'lucide-react';
 import confetti from 'canvas-confetti';
 import { sounds } from '../services/sound';
+import { formatYear } from '../services/yearFormat';
 import { WikiInfoModal } from './WikiInfoModal';
 
 interface RoundRevealModalProps {
@@ -175,7 +176,7 @@ export const RoundRevealModal: React.FC<RoundRevealModalProps> = ({
 
               <div className="inline-flex items-center gap-1 px-2 py-0.5 rounded bg-[#3a1d0d] border border-[#a66a3d] text-amber-300 text-[9px] font-pixel-title">
                 <Calendar className="w-3 h-3" />
-                <span>Released {item.year}</span>
+                <span>Released {formatYear(item.year)}</span>
               </div>
 
               {/* (i) WIKIPEDIA INFO BUTTON (Note 2 requested) */}
@@ -264,7 +265,7 @@ export const RoundRevealModal: React.FC<RoundRevealModalProps> = ({
               </span>
             </div>
             <div className="mt-1.5">
-              Guessed: <strong className="text-white">{guess.yearGuess}</strong>
+              Guessed: <strong className="text-white">{formatYear(guess.yearGuess)}</strong>
             </div>
             <div className={`text-[9px] mt-0.5 font-pixel-ui ${yearPoints > 0 ? 'text-emerald-400' : 'text-rose-400 font-bold'}`}>
               {yearDelta === 0 ? '🎯 Perfect Year!' : yearPoints > 0 ? `✨ ${yearDelta}y off` : `❌ ${yearDelta}y off (Too far!)`}

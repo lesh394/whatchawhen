@@ -15,6 +15,16 @@ import {
   EasyDistractorSource,
   toEasyOptionKey,
 } from '../services/choices';
+import {
+  BOOK_SLIDER_MAX,
+  BOOK_SLIDER_TICKS,
+  bookSliderPosToYear,
+  bookYearToSliderPos,
+  formatYear,
+  formatYearRange,
+  parseYearInput,
+  stepYear,
+} from '../services/yearFormat';
 import { ImageZoomModal } from './ImageZoomModal';
 import { BookCoverMask } from './BookCoverMask';
 import { PixelCover } from './PixelCover';
@@ -57,13 +67,14 @@ export const GamePlayRound: React.FC<GamePlayRoundProps> = ({
 }) => {
   const theme = CATEGORY_THEMES[item.category];
   const [minYear, maxYear] = theme.yearRange;
+  const isBookCategory = item.category === 'books';
   const defaultYear =
     item.category === 'music'
       ? 1980
       : item.category === 'movies'
       ? 1995
       : item.category === 'books'
-      ? 1920
+      ? 1950
       : 1800;
   const hasTitleChoices = usesTitleChoices(difficulty);
   const hasYearChoices = difficulty === 'easy';
@@ -103,7 +114,7 @@ export const GamePlayRound: React.FC<GamePlayRoundProps> = ({
 
   // Selected State
   const [selectedYear, setSelectedYear] = useState<number>(initialYear);
-  const [yearInputText, setYearInputText] = useState<string>(String(initialYear));
+  const [yearInputText, setYearInputText] = useState<string>(formatYear(initialYear));
   const [typedGuess, setTypedGuess] = useState<string>('');
   const [selectedEasyId, setSelectedEasyId] = useState<string>('');
   
@@ -114,50 +125,52 @@ export const GamePlayRound: React.FC<GamePlayRoundProps> = ({
   const [copiedChallengeLink, setCopiedChallengeLink] = useState<boolean>(false);
   const [isSubmitting, setIsSubmitting] = useState<boolean>(false);
 
+  const coarseStep =
+    selectedYear < 1500 ? 100 : selectedYear < 1850 ? 25 : 10;
+
   const adjustYear = (delta: number) => {
     sounds.playTick();
-    const nextYear = Math.max(minYear, Math.min(maxYear, selectedYear + delta));
+    const nextYear = stepYear(selectedYear, delta, minYear, maxYear);
     setSelectedYear(nextYear);
-    setYearInputText(String(nextYear));
+    setYearInputText(formatYear(nextYear));
   };
 
   const handleSliderChange = (e: React.ChangeEvent<HTMLInputElement>) => {
-    const val = parseInt(e.target.value, 10);
+    const rawVal = parseInt(e.target.value, 10);
+    const val = isBookCategory ? bookSliderPosToYear(rawVal) : rawVal;
     setSelectedYear(val);
-    setYearInputText(String(val));
+    setYearInputText(formatYear(val));
     sounds.playTick();
   };
 
   const handleYearInputChange = (e: React.ChangeEvent<HTMLInputElement>) => {
-    const digits = e.target.value.replace(/\D/g, '').slice(0, 4);
-    setYearInputText(digits);
+    const raw =
+      minYear < 0
+        ? e.target.value.replace(/[^0-9a-zA-Z\s-]/g, '').slice(0, 10)
+        : e.target.value.replace(/\D/g, '').slice(0, 4);
+    setYearInputText(raw);
 
-    if (digits.length > 0) {
-      const parsed = parseInt(digits, 10);
-      if (!Number.isNaN(parsed) && parsed >= minYear && parsed <= maxYear) {
-        setSelectedYear(parsed);
-      }
+    const parsed = parseYearInput(raw, minYear, maxYear);
+    if (parsed !== null) {
+      setSelectedYear(parsed);
     }
   };
 
   const commitTypedYear = (): number => {
-    const parsed = parseInt(yearInputText, 10);
-    if (Number.isNaN(parsed)) {
-      setYearInputText(String(selectedYear));
+    const parsed = parseYearInput(yearInputText, minYear, maxYear);
+    if (parsed === null) {
+      setYearInputText(formatYear(selectedYear));
       return selectedYear;
     }
-    const clamped = Math.max(minYear, Math.min(maxYear, parsed));
-    setSelectedYear(clamped);
-    setYearInputText(String(clamped));
-    return clamped;
+    setSelectedYear(parsed);
+    setYearInputText(formatYear(parsed));
+    return parsed;
   };
 
-  const parsedTypedPreview = parseInt(yearInputText, 10);
+  const parsedTypedPreview = parseYearInput(yearInputText, minYear, maxYear);
   const displaySubmitYear =
-    !hasYearChoices &&
-    !Number.isNaN(parsedTypedPreview) &&
-    yearInputText.length === 4
-      ? Math.max(minYear, Math.min(maxYear, parsedTypedPreview))
+    !hasYearChoices && parsedTypedPreview !== null
+      ? parsedTypedPreview
       : selectedYear;
 
   const handleUseFreeHint = () => {
@@ -405,7 +418,7 @@ export const GamePlayRound: React.FC<GamePlayRoundProps> = ({
           <div className="pixel-wood-frame rounded p-3 sm:p-3.5 shadow">
             <div className="flex justify-between items-center mb-1.5 font-pixel-title text-[9px] text-[#ffe599]">
               <span>1. GUESS THE YEAR</span>
-              <span className="text-amber-400 font-pixel-ui">{minYear} - {maxYear}</span>
+              <span className="text-amber-400 font-pixel-ui">{formatYearRange(minYear, maxYear)}</span>
             </div>
 
             {/* Easy mode 4 year buttons */}
@@ -424,7 +437,7 @@ export const GamePlayRound: React.FC<GamePlayRoundProps> = ({
                         : 'bg-[#29160d] border border-[#542813] text-[#ffe2a0] hover:bg-[#3d2012]'
                     }`}
                   >
-                    {yr}
+                    {formatYear(yr)}
                   </button>
                 ))}
               </div>
@@ -434,8 +447,9 @@ export const GamePlayRound: React.FC<GamePlayRoundProps> = ({
                 <div className="flex items-center justify-center gap-1 sm:gap-2 py-1">
                   <button
                     type="button"
-                    onClick={() => adjustYear(-10)}
-                    aria-label="Subtract 10 years"
+                    onClick={() => adjustYear(-coarseStep)}
+                    aria-label={`Subtract ${coarseStep} years`}
+                    title={`-${coarseStep} years`}
                     className="min-w-[36px] min-h-[40px] sm:min-h-[34px] p-1 px-2 bg-[#29160d] hover:bg-[#3d2012] border border-[#542813] text-amber-300 rounded pixel-btn cursor-pointer flex items-center justify-center shrink-0"
                   >
                     <ChevronsLeft className="w-4 h-4 sm:w-3.5 sm:h-3.5" />
@@ -449,12 +463,16 @@ export const GamePlayRound: React.FC<GamePlayRoundProps> = ({
                     -1
                   </button>
 
-                  <div className="px-1.5 sm:px-2 py-1 bg-[#170a04] border-2 border-[#e8a34d] focus-within:border-[#fde047] rounded flex-1 min-w-[84px] max-w-[126px] sm:min-w-[116px] text-center shadow-inner">
+                  <div className="px-1.5 sm:px-2 py-1 bg-[#170a04] border-2 border-[#e8a34d] focus-within:border-[#fde047] rounded flex-1 min-w-[96px] max-w-[156px] sm:min-w-[132px] text-center shadow-inner">
                     <input
                       type="text"
-                      inputMode="numeric"
+                      inputMode={minYear < 0 ? 'text' : 'numeric'}
                       aria-label="Type release year"
-                      title={`Type a year (${minYear}-${maxYear})`}
+                      title={
+                        minYear < 0
+                          ? `Type a year (e.g. 800 BCE, 180 CE, or 1984)`
+                          : `Type a year (${formatYearRange(minYear, maxYear)})`
+                      }
                       value={yearInputText}
                       onChange={handleYearInputChange}
                       onBlur={commitTypedYear}
@@ -464,11 +482,11 @@ export const GamePlayRound: React.FC<GamePlayRoundProps> = ({
                           e.currentTarget.blur();
                         }
                       }}
-                      maxLength={4}
-                      className="w-full bg-transparent text-center font-pixel-title text-lg sm:text-xl text-[#fcd34d] focus:outline-none tabular-nums"
+                      maxLength={minYear < 0 ? 10 : 4}
+                      className="w-full bg-transparent text-center font-pixel-title text-base sm:text-lg text-[#fcd34d] focus:outline-none tabular-nums"
                     />
                     <div className="text-[8px] font-pixel-ui text-[#b88c60] -mt-0.5">
-                      type or slide
+                      {minYear < 0 ? 'e.g. 800 BCE / 1950' : 'type or slide'}
                     </div>
                   </div>
 
@@ -482,8 +500,9 @@ export const GamePlayRound: React.FC<GamePlayRoundProps> = ({
                   </button>
                   <button
                     type="button"
-                    onClick={() => adjustYear(10)}
-                    aria-label="Add 10 years"
+                    onClick={() => adjustYear(coarseStep)}
+                    aria-label={`Add ${coarseStep} years`}
+                    title={`+${coarseStep} years`}
                     className="min-w-[36px] min-h-[40px] sm:min-h-[34px] p-1 px-2 bg-[#29160d] hover:bg-[#3d2012] border border-[#542813] text-amber-300 rounded pixel-btn cursor-pointer flex items-center justify-center shrink-0"
                   >
                     <ChevronsRight className="w-4 h-4 sm:w-3.5 sm:h-3.5" />
@@ -493,13 +512,32 @@ export const GamePlayRound: React.FC<GamePlayRoundProps> = ({
                 <div className="pt-2 pb-1">
                   <input
                     type="range"
-                    min={minYear}
-                    max={maxYear}
-                    value={selectedYear}
+                    min={isBookCategory ? 0 : minYear}
+                    max={isBookCategory ? BOOK_SLIDER_MAX : maxYear}
+                    value={isBookCategory ? bookYearToSliderPos(selectedYear) : selectedYear}
                     onChange={handleSliderChange}
                     aria-label="Select release year with slider"
                     className="w-full pixel-slider cursor-pointer block"
                   />
+                  {isBookCategory && (
+                    <div className="relative h-3.5 mt-1 text-[8px] font-pixel-ui text-[#c79a6b]/85 select-none">
+                      {BOOK_SLIDER_TICKS.map((tick, idx) => (
+                        <span
+                          key={tick.label}
+                          style={{ left: `${(tick.pos / BOOK_SLIDER_MAX) * 100}%` }}
+                          className={`absolute top-0 whitespace-nowrap ${
+                            idx === 0
+                              ? 'translate-x-0'
+                              : idx === BOOK_SLIDER_TICKS.length - 1
+                              ? '-translate-x-full'
+                              : '-translate-x-1/2'
+                          }`}
+                        >
+                          {tick.label}
+                        </span>
+                      ))}
+                    </div>
+                  )}
                 </div>
               </>
             )}
@@ -607,7 +645,7 @@ export const GamePlayRound: React.FC<GamePlayRoundProps> = ({
             className="w-full py-3.5 sm:py-3 bg-[#be2e2e] hover:bg-[#d63a3a] border-4 border-[#570f0f] font-pixel-title text-xs min-[380px]:text-sm text-white rounded pixel-btn shadow-xl cursor-pointer disabled:opacity-50 flex items-center justify-center gap-2"
           >
             <Check className="w-4 h-4" />
-            <span>SUBMIT GUESS ({displaySubmitYear})</span>
+            <span>SUBMIT GUESS ({formatYear(displaySubmitYear)})</span>
           </button>
 
         </div>
