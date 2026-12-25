@@ -1,6 +1,7 @@
 export interface CoverTargetText {
   title: string;
   creator: string;
+  category?: 'music' | 'books' | 'movies' | 'art';
   altTitles?: string[];
   altCreators?: string[];
 }
@@ -2286,6 +2287,15 @@ function paintFinalSurgicalMask(
       boxPadRight = clamped.padRight;
       boxPadYTop = clamped.padTop;
       boxPadYBot = clamped.padBottom;
+    } else if (c.sourcePass === 'tallStretch') {
+      // Horizontally compressed wide-logo detections tend to clip outer edge glyphs (e.g. "S" and "2" in SPIDER-MAN 2)
+      const padY = clamp(Math.round(c.bh * 0.6 + 3), 4, Math.round(maskH * 0.07));
+      const padX = clamp(Math.round(c.bw * 0.16 + c.bh * 0.65), 8, Math.round(maskW * 0.16));
+      const clamped = clampPadAgainstNonTargets(c, padX, padX, padY, padY);
+      boxPadLeft = clamped.padLeft;
+      boxPadRight = clamped.padRight;
+      boxPadYTop = clamped.padTop;
+      boxPadYBot = clamped.padBottom;
     } else if (c.sourcePass === 'tierA-fine') {
       const padY = clamp(Math.round(c.bh * 0.52 + 3), 4, Math.round(maskH * 0.065));
       const padX = clamp(Math.round(c.bh * 0.48 + c.bw * 0.03 + 4), 5, maxPadXAllowed);
@@ -2703,6 +2713,36 @@ export async function detectCoverTextMaskCore(
         bestMatch.kind !== 'match' &&
         !skipMicroCreditRetries &&
         !cand.isVertical &&
+        cand.bw >= cand.bh * 4.2 &&
+        cand.sourcePass !== 'tallStretch'
+      ) {
+        const bh = Math.max(2, vy1 - vy0 + 1);
+        const padX = clamp(Math.round(bh * 0.65 + 4), 6, Math.round(viewW * 0.14));
+        const padY = clamp(Math.round(bh * 0.8 + 4), 5, Math.round(viewH * 0.14));
+        const baseCrop =
+          orientedCrop ??
+          cropRgbaRect(viewRgba, viewW, viewH, vx0 - padX, vy0 - padY, vx1 + padX, vy1 + padY);
+        const compW = Math.max(24, Math.round(baseCrop.width * 0.58));
+        const compressed = resizeRgbaBilinear(
+          baseCrop.rgba,
+          baseCrop.width,
+          baseCrop.height,
+          compW,
+          baseCrop.height
+        );
+        const compIn = rgbaToPaddleRecBgrChw(compressed, compW, baseCrop.height);
+        const recComp = await runRecNet(compIn.tensor, compIn.height, compIn.width);
+        const compMatch = matchOcrToTarget(recComp.text, recComp.confidence, targetText);
+        if (compMatch.kind === 'match') {
+          bestRec = recComp;
+          bestMatch = compMatch;
+        }
+      }
+
+      if (
+        bestMatch.kind !== 'match' &&
+        !skipMicroCreditRetries &&
+        !cand.isVertical &&
         cand.bw >= cand.bh * 1.4
       ) {
         const recStretch = orientedCrop
@@ -2807,6 +2847,7 @@ export async function detectCoverTextMaskCore(
       'tierB-224',
       'contrastStretch',
       'adaptiveStrokeEnhance',
+      'tallStretch',
       'rot90cw',
       'rot90ccw',
     ]);
@@ -2886,6 +2927,8 @@ export async function detectCoverTextMaskCore(
 
       const stretchW = Math.min(448, Math.max(64, Math.round((s288.width * 1.65) / 32) * 32));
       const stretchH = s288.height;
+      const tallW = Math.max(96, Math.round((maskW * 0.56) / 32) * 32);
+      const tallH = maskH;
 
       type TierBSpec = {
         name: string;
@@ -2923,6 +2966,15 @@ export async function detectCoverTextMaskCore(
             rgba: adaptiveStrokeEnhance(getR320(), s320.width, s320.height),
             width: s320.width,
             height: s320.height,
+          }),
+        },
+        {
+          name: 'tallStretch',
+          enabled: tallW < maskW,
+          buildView: () => ({
+            rgba: resizeRgbaBilinear(rgba, srcW, srcH, tallW, tallH),
+            width: tallW,
+            height: tallH,
           }),
         },
         {
@@ -3499,20 +3551,30 @@ export async function detectCoverTextMaskCore(
     const maskedAreaRatio = maskedPixels / Math.max(1, maskW * maskH);
 
     let titleConfidence = 0;
+    const requiresVisibleTitle =
+      targetText.category === 'movies' || targetText.category === 'books';
     if (usedUnreadableFallback) {
       titleConfidence = 0.2;
     } else if (allCandidates.length === 0) {
-      const heuristicCheck = detectHeuristicGlyphBoxes(rgba, srcW, srcH, maskW, maskH);
-      const hasHighConfHeuristic = heuristicCheck.some((hb) => hb.highConfidenceBlock);
-      titleConfidence = hasHighConfHeuristic ? 0.3 : 0.9;
+      if (requiresVisibleTitle) {
+        titleConfidence = 0.25;
+      } else {
+        const heuristicCheck = detectHeuristicGlyphBoxes(rgba, srcW, srcH, maskW, maskH);
+        const hasHighConfHeuristic = heuristicCheck.some((hb) => hb.highConfidenceBlock);
+        titleConfidence = hasHighConfHeuristic ? 0.3 : 0.9;
+      }
     } else if (directlyMatched.length === 0) {
-      const hasUnreadable = allCandidates.some(
-        (c) => c.match.kind === 'unreadable' && c.area >= 45 && c.maxP >= 0.72
-      );
-      const allCleanNonTarget = allCandidates.every(
-        (c) => c.match.kind === 'non-target' && c.recConf >= 0.74
-      );
-      titleConfidence = allCleanNonTarget && !hasUnreadable ? 0.9 : 0.25;
+      if (requiresVisibleTitle) {
+        titleConfidence = 0.25;
+      } else {
+        const hasUnreadable = allCandidates.some(
+          (c) => c.match.kind === 'unreadable' && c.area >= 45 && c.maxP >= 0.72
+        );
+        const allCleanNonTarget = allCandidates.every(
+          (c) => c.match.kind === 'non-target' && c.recConf >= 0.74
+        );
+        titleConfidence = allCleanNonTarget && !hasUnreadable ? 0.9 : 0.25;
+      }
     } else {
       let sumCert = 0;
       let minCert = 1;

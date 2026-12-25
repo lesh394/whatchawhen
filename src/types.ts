@@ -50,6 +50,7 @@ export interface CulturalItem {
   wikiExtract?: string;
   mpDistractors?: EasyDistractorMetadata[];
   familiarityTier?: FamiliarityTier;
+  sourceCategory?: string;
 }
 
 export interface EasyRoundOptions {

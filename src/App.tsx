@@ -98,9 +98,6 @@ export function App() {
   const [latestResult, setLatestResult] = useState<RoundResult | null>(null);
   const [isLoadingLiveItem, setIsLoadingLiveItem] = useState<boolean>(false);
   const [loadingProgress, setLoadingProgress] = useState<number>(0);
-  const [loadingStatusText, setLoadingStatusText] = useState<string>(
-    'Grabbing a popular pick from Wikipedia archives.'
-  );
 
   // Smoothly animate the loading bar while network/WASM work runs
   useEffect(() => {
@@ -384,7 +381,6 @@ export function App() {
       clearChallengeFromUrl();
     }
 
-    setLoadingStatusText('Grabbing a popular pick from Wikipedia archives.');
     setLoadingProgress(10);
     setIsLoadingLiveItem(true);
     try {
@@ -406,7 +402,6 @@ export function App() {
           ((targetChallenge.manifest && targetChallenge.manifest.length > 0) ||
             (targetChallenge.distractors && targetChallenge.distractors.length > 0))
         ) {
-          setLoadingStatusText('Syncing room rounds from Wikipedia...');
           setLoadingProgress(prev => Math.max(prev, 28));
           const hydrated = await hydrateMultiplayerChallenge(targetChallenge);
           resolvedChallenge = hydrated.challenge;
@@ -421,7 +416,6 @@ export function App() {
           setDraftChallenge(resolvedChallenge);
         }
 
-        setLoadingStatusText('Preparing round cover...');
         setLoadingProgress(prev => Math.max(prev, 52));
         firstItem = await getSeededChallengeRoundItem(
           resolvedChallenge,
@@ -440,14 +434,12 @@ export function App() {
           roundIndex: 0,
           totalRounds: gameMode === 'classic' ? 5 : undefined,
           runSeenSlugs: runSeenItemIdsRef.current,
-          onProgress: (stage, pct) => {
-            setLoadingStatusText(stage);
+          onProgress: (_stage, pct) => {
             setLoadingProgress(prev => Math.max(prev, pct));
           },
         });
       }
       trackPlayedItem(firstItem);
-      setLoadingStatusText('Checking cover text blur...');
       setLoadingProgress(prev => Math.max(prev, 82));
       await scanCoverForItem(firstItem, 'high');
       setLoadingProgress(100);
@@ -773,14 +765,12 @@ export function App() {
                 roundIndex: nextIndex,
                 totalRounds: gameMode === 'classic' ? 5 : undefined,
                 runSeenSlugs: runSeenItemIdsRef.current,
-                onProgress: (stage, pct) => {
-                  setLoadingStatusText(stage);
+                onProgress: (_stage, pct) => {
                   setLoadingProgress(prev => Math.max(prev, pct));
                 },
               });
               trackPlayedItem(nextItem);
               if (!hasCachedMask(nextItem)) {
-                setLoadingStatusText('Checking cover text blur...');
                 setLoadingProgress(prev => Math.max(prev, 82));
                 await scanCoverForItem(nextItem, 'high');
               }
@@ -908,22 +898,13 @@ export function App() {
         {isLoadingLiveItem && (
           <div className="fixed inset-0 z-50 overflow-y-auto overscroll-contain bg-black/85 sm:backdrop-blur-sm animate-fadeIn">
             <div className="min-h-full flex items-center justify-center p-4">
-              <div className="pixel-wood-frame p-5 sm:p-6 max-w-sm w-full text-center rounded shadow-2xl my-auto">
-                <div className="text-4xl mb-3 animate-spin duration-1000">⏳</div>
-                <h3 className="font-pixel-title text-sm text-[#fcd34d] mb-1">
-                  PULLING NEXT COVER...
-                </h3>
-                <p className="font-pixel-ui text-[11px] text-[#eed0ae] mb-3">
-                  {loadingStatusText}
-                </p>
+              <div className="pixel-wood-frame p-5 sm:p-6 max-w-xs w-full text-center rounded shadow-2xl my-auto">
+                <div className="text-4xl mb-4 animate-spin duration-1000">⏳</div>
                 <div className="w-full bg-[#1b0d06] rounded-full h-3 border-2 border-[#804a23] overflow-hidden shadow-inner">
                   <div
                     className="pixel-progress-fill h-full rounded-full transition-[width] duration-200 ease-out"
                     style={{ width: `${Math.max(8, Math.min(100, Math.round(loadingProgress)))}%` }}
                   />
-                </div>
-                <div className="mt-1.5 font-pixel-ui text-[10px] text-[#fcd34d]/90 tabular-nums">
-                  {Math.min(100, Math.round(loadingProgress))}%
                 </div>
               </div>
             </div>

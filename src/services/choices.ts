@@ -491,6 +491,210 @@ export interface EasyDistractorSource {
   pageId?: number;
   wikiPageId?: number;
   image?: string;
+  genreOrMovement?: string;
+  wikiExtract?: string;
+  sourceCategory?: string;
+}
+
+const CHOICE_TAG_PATTERNS: Record<CulturalItem['category'], readonly [string, RegExp][]> = {
+  movies: [
+    ['superhero', /\bsuperhero|comic book|marvel|dc comics|spider-man|batman|avengers|x-men\b/i],
+    ['animated', /\banimated|animation|pixar|dreamworks|disney animated|walt disney animation|cgi\b/i],
+    ['scifi', /\bscience fiction|sci-fi|cyberpunk|dystopian|space opera|alien|time travel\b/i],
+    ['fantasy', /\bfantasy|wizard|magical|middle-earth|sword and sorcery\b/i],
+    ['horror', /\bhorror|slasher|supernatural|zombie|haunted|vampire|ghost\b/i],
+    ['thriller', /\bthriller|psychological|mystery|suspense|neo-noir|noir|espionage|spy\b/i],
+    ['crime', /\bcrime|gangster|mafia|heist|mob|detective\b/i],
+    ['action', /\baction|adventure|martial arts|spy|disaster\b/i],
+    ['comedy', /\bcomedy|parody|satire|slapstick\b/i],
+    ['romance', /\bromantic|romance|rom-com\b/i],
+    ['war', /\bwar film|world war|military|vietnam|soldier\b/i],
+    ['musical', /\bmusical\b/i],
+    ['drama', /\bdrama|biographical|biopic|historical\b/i],
+  ],
+  music: [
+    ['hiphop', /\bhip hop|hip-hop|rap|trap|boom bap|gangsta\b/i],
+    ['rnb', /\br&b|soul|neo soul|funk|motown\b/i],
+    ['pop', /\bpop\b|synth-pop|electropop|dance-pop|teen pop/i],
+    ['rock', /\brock\b|alternative|indie|grunge|punk|post-punk|hard rock|classic rock/i],
+    ['metal', /\bheavy metal|metal|thrash|doom|death metal\b/i],
+    ['electronic', /\belectronic|edm|house|techno|ambient|idm|synth|dubstep|trip hop\b/i],
+    ['country', /\bcountry|americana|bluegrass|folk\b/i],
+    ['jazz', /\bjazz|bebop|bossa nova|swing|fusion\b/i],
+    ['classical', /\bclassical|symphony|opera|baroque|orchestral\b/i],
+    ['reggae', /\breggae|ska|dub\b/i],
+    ['latin', /\blatin|reggaeton|salsa\b/i],
+  ],
+  books: [
+    ['scifi', /\bscience fiction|sci-fi|cyberpunk|space opera|alien\b/i],
+    ['dystopian', /\bdystopian|post-apocalyptic|totalitarian\b/i],
+    ['fantasy', /\bfantasy|high fantasy|magic|wizard|dragon\b/i],
+    ['horror', /\bhorror|gothic|vampire|monster|supernatural\b/i],
+    ['mystery', /\bmystery|detective|crime|thriller|noir|espionage\b/i],
+    ['romance', /\bromance|regency|love story\b/i],
+    ['ya', /\byoung adult|children'?s|middle-grade|coming-of-age|bildungsroman\b/i],
+    ['historical', /\bhistorical|war novel|epic|period\b/i],
+    ['ancient', /\bancient|greek|roman|chinese classic|religious|scripture|treatise|epic poem|dialogue|medieval|philosophy\b/i],
+    ['modernist', /\bmodernist|postmodern|literary fiction|satire|realist\b/i],
+  ],
+  art: [
+    ['renaissance', /\brenaissance|mannerism|high renaissance|early renaissance\b/i],
+    ['baroque', /\bbaroque|rococo|chiaroscuro\b/i],
+    ['neoclassical', /\bneoclassical|academic|romanticism|romantic\b/i],
+    ['impressionism', /\bimpressionis|post-impressionis|pointillis\b/i],
+    ['expressionism', /\bexpressionis|fauvis|german expression\b/i],
+    ['surrealism', /\bsurrealis|dada|dreamlike\b/i],
+    ['cubism', /\bcubis|futuris|modernis\b/i],
+    ['popart', /\bpop art|street art|contemporary|minimalis|abstract\b/i],
+    ['dutch', /\bdutch golden age|flemish|northern renaissance\b/i],
+    ['portrait', /\bportrait|self-portrait\b/i],
+    ['landscape', /\blandscape|seascape|pastoral\b/i],
+  ],
+};
+
+function extractChoiceTags(
+  category: CulturalItem['category'],
+  genre?: string,
+  extract?: string
+): Set<string> {
+  const sample = `${genre || ''} ${(extract || '').slice(0, 260)}`;
+  const tags = new Set<string>();
+  const rules = CHOICE_TAG_PATTERNS[category] || [];
+  for (const [name, re] of rules) {
+    if (re.test(sample)) tags.add(name);
+  }
+  return tags;
+}
+
+const TITLE_ROOT_STOPWORDS = new Set([
+  'the',
+  'and',
+  'for',
+  'with',
+  'from',
+  'into',
+  'that',
+  'this',
+  'your',
+  'over',
+  'under',
+  'part',
+  'book',
+  'film',
+  'movie',
+  'song',
+  'album',
+  'love',
+  'life',
+  'time',
+  'night',
+  'world',
+  'house',
+  'city',
+  'portrait',
+]);
+
+function extractTitleRoots(title: string): Set<string> {
+  const words = (title || '')
+    .toLowerCase()
+    .replace(/[^a-z0-9\s]+/g, ' ')
+    .split(/\s+/)
+    .filter(w => w.length >= 4 && !TITLE_ROOT_STOPWORDS.has(w));
+  return new Set(words);
+}
+
+/**
+ * Scores how close a distractor candidate is to the target item (higher = harder & more plausible).
+ */
+export function scoreDistractorCloseness(
+  target: CulturalItem,
+  candidate: EasyDistractorSource
+): number {
+  let score = 0;
+
+  // 1. Era-normalized year proximity
+  if (typeof candidate.year === 'number' && Number.isFinite(candidate.year)) {
+    const yrScale =
+      target.year < 0
+        ? 12
+        : target.year < 1200
+        ? 8
+        : target.year < 1600
+        ? 4
+        : target.year < 1800
+        ? 2
+        : 1;
+    const effDiff = Math.abs(candidate.year - target.year) / yrScale;
+    if (effDiff <= 3) score += 38;
+    else if (effDiff <= 7) score += 30;
+    else if (effDiff <= 14) score += 21;
+    else if (effDiff <= 25) score += 12;
+    else if (effDiff <= 40) score += 5;
+    else if (effDiff > 60) score -= 6;
+  }
+
+  // 2. Same Wikipedia source category
+  if (
+    target.sourceCategory &&
+    candidate.sourceCategory &&
+    target.sourceCategory === candidate.sourceCategory
+  ) {
+    score += 26;
+  }
+
+  // 3. Genre / movement / style tag overlap + mismatch penalty
+  const targetTags = extractChoiceTags(target.category, target.genreOrMovement, target.wikiExtract);
+  const candTags = extractChoiceTags(target.category, candidate.genreOrMovement, candidate.wikiExtract);
+  if (targetTags.size > 0 && candTags.size > 0) {
+    let shared = 0;
+    for (const tag of targetTags) {
+      if (candTags.has(tag)) shared++;
+    }
+    if (shared === 1) score += 16;
+    else if (shared === 2) score += 28;
+    else if (shared >= 3) score += 34;
+
+    if (target.category === 'movies' && targetTags.has('animated') !== candTags.has('animated')) {
+      score -= 22;
+    } else if (
+      target.category === 'music' &&
+      ((targetTags.has('hiphop') && (candTags.has('country') || candTags.has('classical'))) ||
+        (candTags.has('hiphop') && (targetTags.has('country') || targetTags.has('classical'))))
+    ) {
+      score -= 22;
+    } else if (
+      target.category === 'books' &&
+      ((targetTags.has('ya') && candTags.has('ancient')) ||
+        (candTags.has('ya') && targetTags.has('ancient')))
+    ) {
+      score -= 22;
+    } else if (
+      target.category === 'art' &&
+      ((targetTags.has('renaissance') || targetTags.has('baroque')) && candTags.has('popart') ||
+        (candTags.has('renaissance') || candTags.has('baroque')) && targetTags.has('popart'))
+    ) {
+      score -= 22;
+    }
+  }
+
+  // 4. Same creator (strong decoy, capped dynamically at 1..2 during selection)
+  const tCreator = target.creator.trim().toLowerCase();
+  const cCreator = (candidate.creator || '').trim().toLowerCase();
+  if (tCreator && cCreator && tCreator === cCreator) {
+    score += 32;
+  }
+
+  // 5. Shared title root word (sequels, franchises, shared motifs)
+  const targetRoots = extractTitleRoots(target.title);
+  const candRoots = extractTitleRoots(candidate.title);
+  for (const r of targetRoots) {
+    if (candRoots.has(r)) {
+      score += 38;
+      break;
+    }
+  }
+
+  return score;
 }
 
 export interface EasyOptionsConfig {
@@ -567,25 +771,25 @@ export function generateEasyOptions(
 
   const offsetCombos = [
     // Target earliest of the 4 (when bounds permit)
-    [+4, +11, +21],
-    [+6, +14, +24],
-    [+5, +13, +27],
-    [+8, +17, +29],
+    [+2, +5, +8],
+    [+2, +6, +10],
+    [+3, +6, +11],
+    [+1, +4, +8],
     // Target 2nd earliest
-    [-9, +5, +16],
-    [-15, +7, +21],
-    [-7, +9, +18],
-    [-12, +11, +25],
+    [-3, +2, +6],
+    [-4, +2, +5],
+    [-2, +3, +7],
+    [-5, +3, +7],
     // Target 3rd earliest
-    [-14, -6, +8],
-    [-22, -8, +12],
-    [-11, -4, +14],
-    [-19, -7, +10],
+    [-6, -2, +3],
+    [-5, -2, +4],
+    [-7, -3, +2],
+    [-8, -3, +3],
     // Target latest of the 4 (when bounds permit)
-    [-21, -11, -4],
-    [-24, -14, -6],
-    [-27, -13, -5],
-    [-29, -17, -7],
+    [-8, -5, -2],
+    [-10, -6, -2],
+    [-9, -4, -1],
+    [-11, -6, -3],
   ];
 
   const scaledCombos = offsetCombos.map(combo =>
@@ -599,7 +803,7 @@ export function generateEasyOptions(
   );
   const comboPool = validCombos.length > 0 ? validCombos : scaledCombos;
   const chosenCombo = comboPool[Math.floor(yearRng() * comboPool.length)];
-  const jitterSpan = Math.max(2, Math.round(2 * eraOffsetScale));
+  const jitterSpan = Math.max(1, Math.round(1 * eraOffsetScale));
   const jitter = () => Math.floor(yearRng() * (jitterSpan * 2 + 1)) - jitterSpan;
 
   for (const off of chosenCombo) {
@@ -611,7 +815,7 @@ export function generateEasyOptions(
 
   // Fallback random nearby years first (clamped to category range), then full category span
   let nearbyAttempts = 0;
-  const nearbyRadius = Math.max(30, Math.round(30 * eraOffsetScale));
+  const nearbyRadius = Math.max(10, Math.round(10 * eraOffsetScale));
   while (yearsSet.size < 4 && nearbyAttempts < 40) {
     nearbyAttempts++;
     const delta = Math.floor(yearRng() * (nearbyRadius * 2 + 1)) - nearbyRadius;
@@ -672,9 +876,13 @@ export function generateEasyOptions(
     title: string;
     creator: string;
     category: CulturalItem['category'];
+    year?: number;
     slug?: string;
     pageId?: number;
     image?: string;
+    genreOrMovement?: string;
+    wikiExtract?: string;
+    sourceCategory?: string;
   }
 
   const collectPool = (
@@ -694,20 +902,31 @@ export function generateEasyOptions(
           title: entry.title.trim(),
           creator: entry.creator.trim(),
           category: entry.category || targetItem.category,
+          ...(typeof entry.year === 'number' ? { year: entry.year } : {}),
           ...(entrySlug ? { slug: entrySlug } : {}),
           ...(entryPageId ? { pageId: entryPageId } : {}),
           ...(entry.image ? { image: entry.image } : {}),
+          ...(entry.genreOrMovement ? { genreOrMovement: entry.genreOrMovement } : {}),
+          ...(entry.wikiExtract ? { wikiExtract: entry.wikiExtract } : {}),
+          ...(entry.sourceCategory ? { sourceCategory: entry.sourceCategory } : {}),
         });
       } else if (
         (!existing.slug && entrySlug) ||
         (!existing.pageId && entryPageId) ||
-        (!existing.image && entry.image)
+        (!existing.image && entry.image) ||
+        (existing.year === undefined && typeof entry.year === 'number') ||
+        (!existing.genreOrMovement && entry.genreOrMovement) ||
+        (!existing.sourceCategory && entry.sourceCategory)
       ) {
         map.set(key, {
           ...existing,
+          year: existing.year ?? entry.year,
           slug: existing.slug || entrySlug,
           pageId: existing.pageId || entryPageId,
           image: existing.image || entry.image,
+          genreOrMovement: existing.genreOrMovement || entry.genreOrMovement,
+          wikiExtract: existing.wikiExtract || entry.wikiExtract,
+          sourceCategory: existing.sourceCategory || entry.sourceCategory,
         });
       }
     }
@@ -720,8 +939,10 @@ export function generateEasyOptions(
 
   const chosenDistractors: CollectedDistractor[] = [];
   const seenKeys = new Set<string>();
+  let sameCreatorPickedCount = 0;
+  const maxSameCreator = pickRng() < 0.65 ? 2 : 1;
 
-  const pickFrom = (list: CollectedDistractor[]) => {
+  const pickFrom = (list: CollectedDistractor[], enforceSameCreatorCap: boolean = true) => {
     // Partition by (usage count / seen status, upcoming manifest target) so fresh distractors always appear before repeats
     const buckets = new Map<number, CollectedDistractor[]>();
     for (const d of list) {
@@ -741,24 +962,44 @@ export function generateEasyOptions(
     const sortedRanks = Array.from(buckets.keys()).sort((a, b) => a - b);
     for (const rank of sortedRanks) {
       if (chosenDistractors.length >= 3) break;
-      const bucket = buckets.get(rank)!;
-      for (const d of seededShuffle(bucket, pickRng)) {
+      const scored = buckets.get(rank)!.map(d => ({
+        d,
+        score: scoreDistractorCloseness(targetItem, d) + (pickRng() * 8 - 4),
+      }));
+      scored.sort(
+        (a, b) =>
+          b.score - a.score ||
+          `${a.d.title}--${a.d.creator}`.localeCompare(`${b.d.title}--${b.d.creator}`)
+      );
+      const hasOtherCreator = scored.some(
+        s => s.d.creator.trim().toLowerCase() !== targetCreatorLower
+      );
+      for (const { d } of scored) {
         const key = toEasyOptionKey(d.title, d.creator);
-        if (!seenKeys.has(key)) {
-          seenKeys.add(key);
-          chosenDistractors.push(d);
-          if (chosenDistractors.length >= 3) break;
+        if (seenKeys.has(key)) continue;
+        const isSameCreator = d.creator.trim().toLowerCase() === targetCreatorLower;
+        if (
+          enforceSameCreatorCap &&
+          isSameCreator &&
+          sameCreatorPickedCount >= maxSameCreator &&
+          hasOtherCreator
+        ) {
+          continue;
         }
+        seenKeys.add(key);
+        if (isSameCreator) sameCreatorPickedCount++;
+        chosenDistractors.push(d);
+        if (chosenDistractors.length >= 3) break;
       }
     }
   };
 
-  // Tier 1: Live pool items with distinct work + distinct creator, excluding Questions
-  pickFrom(collectPool(livePoolItems, false, true));
+  // Tier 1: Live pool items ranked by closeness (allowing up to 1 same-creator distractor)
+  pickFrom(collectPool(livePoolItems, true, true), true);
 
-  // Tier 2: Live pool items with distinct work (handles single-artist pools), excluding Questions
+  // Tier 2: Relax same-creator cap if still under 3 live distractors
   if (chosenDistractors.length < 3) {
-    pickFrom(collectPool(livePoolItems, true, true));
+    pickFrom(collectPool(livePoolItems, true, true), false);
   }
 
   const buildFallbackPool = () => {
@@ -777,9 +1018,13 @@ export function generateEasyOptions(
         title: it.title,
         creator: it.creator,
         category: it.category,
+        year: it.year,
         slug: it.wikiSlug,
         pageId: it.wikiPageId,
         image: it.image,
+        genreOrMovement: it.genreOrMovement,
+        wikiExtract: it.wikiExtract,
+        sourceCategory: it.sourceCategory,
       }));
 
     return [...storedCatalog, ...staticFallbackPool.map(s => ({ ...s, category: targetItem.category }))];
@@ -787,15 +1032,15 @@ export function generateEasyOptions(
 
   // Tier 3: Offline fallback only if the live random pool yielded fewer than 3 non-excluded distractors
   if (chosenDistractors.length < 3) {
-    pickFrom(collectPool(buildFallbackPool(), false, true));
+    pickFrom(collectPool(buildFallbackPool(), true, true), true);
   }
 
   // Tier 4: Emergency relaxation if an isolated tiny pool exhausted all non-excluded items
   if (chosenDistractors.length < 3) {
-    pickFrom(collectPool(livePoolItems, true, false));
+    pickFrom(collectPool(livePoolItems, true, false), false);
   }
   if (chosenDistractors.length < 3) {
-    pickFrom(collectPool(buildFallbackPool(), true, false));
+    pickFrom(collectPool(buildFallbackPool(), true, false), false);
   }
 
   const rawIdentifications = [

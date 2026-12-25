@@ -336,6 +336,7 @@ export const GamePlayRound: React.FC<GamePlayRoundProps> = ({
                 <PixelCover
                   imageUrl={item.image}
                   altText={item.title}
+                  category={item.category}
                   targetTitle={item.title}
                   targetCreator={item.creator}
                   altTitles={item.altTitles}
@@ -354,6 +355,7 @@ export const GamePlayRound: React.FC<GamePlayRoundProps> = ({
                 <PixelCover
                   imageUrl={item.image}
                   altText={item.title}
+                  category={item.category}
                   targetTitle={item.title}
                   targetCreator={item.creator}
                   altTitles={item.altTitles}
@@ -370,6 +372,7 @@ export const GamePlayRound: React.FC<GamePlayRoundProps> = ({
                 <PixelCover
                   imageUrl={item.image}
                   altText={item.title}
+                  category={item.category}
                   targetTitle={item.title}
                   targetCreator={item.creator}
                   altTitles={item.altTitles}

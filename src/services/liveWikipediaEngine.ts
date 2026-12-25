@@ -26,6 +26,7 @@ import {
   getBroadEraLabel,
   sanitizeWikiGenre,
   sanitizeWikiHint,
+  scoreDistractorCloseness,
   toEasyOptionKey,
   usesTitleChoices,
   EasyDistractorSource,
@@ -934,7 +935,10 @@ function extractCreator(desc: string, extract: string, category: WorkCategory): 
     if (
       candidate.length > 2 &&
       candidate.length < 55 &&
-      !/^(?:studio|debut|live|soundtrack|compilation|self-titled|second|third|fourth|fifth|remix|greatest|oil|early|late|young|historical|science|dystopian|fantasy|american|british|english|canadian|australian|irish|animated|epic|superhero|comedy|drama|horror|thriller|action|romantic|science fiction|crime|mystery|biographical|musical|adventure|documentary)$/i.test(
+      !/^(?:studio|debut|live|soundtrack|compilation|self-titled|second|third|fourth|fifth|remix|greatest|oil|early|late|young|historical|science|dystopian|fantasy|american|british|english|canadian|australian|irish|animated|epic|superhero|comedy|drama|horror|thriller|action|romantic|science fiction|crime|mystery|biographical|musical|adventure|documentary|disney|walt disney|pixar|dreamworks|marvel|warner|sony|universal|paramount|columbia|20th century)$/i.test(
+        candidate
+      ) &&
+      !/\b(?:disney|pixar|dreamworks|marvel|warner|sony|universal|paramount|columbia|20th century)\b/i.test(
         candidate
       )
     ) {
@@ -1705,17 +1709,27 @@ export async function fetchPopularityBatch(
     forceZeroOffset?: boolean;
     offsetShift?: number;
     targetTier?: FamiliarityTier;
+    sourceCategoryOverride?: string;
+    expectedYearOverride?: number;
   } = {}
 ): Promise<PopularityBatchEntry[]> {
   const deterministicOnly = Boolean(options.deterministicOnly);
   const addToDistractorBank = options.addToDistractorBank !== false;
-  const source = pickCategorySource(
-    concreteCategory,
-    rng,
-    Boolean(options.preferDiverseArt),
-    progress,
-    options.targetTier
-  );
+  const source: WikiCategorySource = options.sourceCategoryOverride
+    ? {
+        categoryName: options.sourceCategoryOverride,
+        tier: 'curated',
+        span: 'medium',
+        approxSize: 320,
+        expectedYear: options.expectedYearOverride,
+      }
+    : pickCategorySource(
+        concreteCategory,
+        rng,
+        Boolean(options.preferDiverseArt),
+        progress,
+        options.targetTier
+      );
   const effectiveProgress = options.targetTier
     ? tierToSearchProgress(options.targetTier, progress, rng)
     : progress;
@@ -1783,6 +1797,7 @@ export async function fetchPopularityBatch(
       deterministicOnly,
     });
     item.familiarityTier = tier;
+    item.sourceCategory = source.categoryName;
 
     if (addToDistractorBank) {
       pushToDistractorBank(item);
@@ -2154,6 +2169,67 @@ function countUnusedLiveDistractors(
   return { count: seenOptKeys.size, distinctCreators: creators.size };
 }
 
+async function fetchCloseDistractorPeers(targetItem: CulturalItem): Promise<void> {
+  const cat = targetItem.category;
+  const typeWord =
+    cat === 'movies'
+      ? 'film'
+      : cat === 'music'
+      ? 'album'
+      : cat === 'books'
+      ? 'novel OR book'
+      : 'painting';
+
+  const strippedStem = targetItem.title
+    .replace(/\s*[:–—-]\s+.*$/, '')
+    .replace(/\s+(?:part\s+\w+|\d+|ii|iii|iv|v|vi)$/i, '')
+    .trim();
+  const hasFranchiseStem =
+    strippedStem.length >= 4 && strippedStem.toLowerCase() !== targetItem.title.trim().toLowerCase();
+
+  let searchQuery = '';
+  if (hasFranchiseStem) {
+    searchQuery = `"${strippedStem}" ${typeWord}`;
+  } else if (isMeaningfulCreator(targetItem.creator)) {
+    if (cat === 'art') {
+      searchQuery = `incategory:"Paintings_by_${targetItem.creator.replace(/\s+/g, '_')}"`;
+    } else {
+      searchQuery = `"${targetItem.creator}" ${typeWord}`;
+    }
+  }
+  if (!searchQuery) return;
+
+  const runPeerQuery = async (q: string): Promise<any[]> => {
+    const url =
+      `https://en.wikipedia.org/w/api.php?action=query&generator=search&gsrnamespace=0` +
+      `&gsrsearch=${encodeURIComponent(q)}` +
+      `&gsrlimit=12&gsrsort=relevance` +
+      `&prop=pageimages|extracts|description|info` +
+      `&piprop=thumbnail|original&pithumbsize=200&pilicense=any&pilimit=12` +
+      `&exintro=1&explaintext=1&exsentences=3&exlimit=12` +
+      `&inprop=canonicalurl&format=json&origin=*`;
+    const data = await fetchJsonThrottled(url, 1);
+    return Object.values(data?.query?.pages || {}) as any[];
+  };
+
+  let pages = await runPeerQuery(searchQuery);
+  if (pages.length === 0 && cat === 'art' && isMeaningfulCreator(targetItem.creator)) {
+    pages = await runPeerQuery(`"${targetItem.creator}" painting`);
+  }
+  if (pages.length === 0) return;
+
+  const targetKey = toEasyOptionKey(targetItem.title, targetItem.creator);
+  for (const p of pages) {
+    if (!p || !p.title || p.missing !== undefined) continue;
+    const item = parseWikiBatchPageToItem(p, cat, undefined, 'prestige', true);
+    if (!item) continue;
+    if (item.wikiSlug.toLowerCase() === targetItem.wikiSlug.toLowerCase()) continue;
+    if (toEasyOptionKey(item.title, item.creator) === targetKey) continue;
+    item.sourceCategory = targetItem.sourceCategory;
+    pushToDistractorBank(item);
+  }
+}
+
 async function ensureUnusedLiveDistractors(
   cat: WorkCategory,
   seenSlugs: ReadonlySet<string>,
@@ -2161,8 +2237,80 @@ async function ensureUnusedLiveDistractors(
   usedDistractorKeys?: ReadonlySet<string>,
   excludeTargetKey?: string,
   excludeTargetCreator?: string,
-  targetProgress: number = 0.25
+  targetProgress: number = 0.25,
+  targetItem?: CulturalItem
 ): Promise<void> {
+  // Targeted single-fetch for close peers (same franchise/creator first, then same sourceCategory/year)
+  if (targetItem) {
+    const closeYearSpan = targetItem.year < 1200 ? 150 : 12;
+    const tCreatorLower = targetItem.creator.trim().toLowerCase();
+    const tStem = targetItem.title
+      .replace(/\s*[:–—-]\s+.*$/, '')
+      .replace(/\s+(?:part\s+\w+|\d+|ii|iii|iv|v|vi)$/i, '')
+      .trim()
+      .toLowerCase();
+    const queuedKeys = new Set(liveQueue[cat].map(it => toEasyOptionKey(it.title, it.creator)));
+
+    const isEligiblePeer = (it: CulturalItem) => {
+      if (isWorkSeen(it, seenSlugs)) return false;
+      const k = toEasyOptionKey(it.title, it.creator);
+      if (excludeTargetKey && k === excludeTargetKey) return false;
+      if (queuedKeys.has(k) || usedDistractorKeys?.has(k)) return false;
+      return true;
+    };
+
+    const countClosePeers = () => {
+      let siblingCount = 0;
+      let closeUnused = 0;
+      for (const it of liveDistractorBank[cat]) {
+        if (!isEligiblePeer(it)) continue;
+        const sameCreator = Boolean(
+          tCreatorLower && isMeaningfulCreator(targetItem.creator) && it.creator.trim().toLowerCase() === tCreatorLower
+        );
+        const sameStem = Boolean(tStem.length >= 4 && it.title.toLowerCase().includes(tStem));
+        if (sameCreator || sameStem) {
+          siblingCount++;
+          closeUnused++;
+        } else if (
+          (targetItem.sourceCategory && it.sourceCategory === targetItem.sourceCategory) ||
+          Math.abs(it.year - targetItem.year) <= closeYearSpan
+        ) {
+          closeUnused++;
+        }
+      }
+      return { siblingCount, closeUnused };
+    };
+
+    let statsPeers = countClosePeers();
+    if (
+      (isMeaningfulCreator(targetItem.creator) && statsPeers.siblingCount < 2) ||
+      statsPeers.closeUnused < 4
+    ) {
+      await fetchCloseDistractorPeers(targetItem).catch(() => {});
+      statsPeers = countClosePeers();
+    }
+
+    if (targetItem.category !== 'art' && statsPeers.closeUnused < 4) {
+      const targetYearCat =
+        targetItem.year >= 1950 && targetItem.year <= 2024
+          ? cat === 'movies'
+            ? `Category:${targetItem.year}_English-language_films`
+            : cat === 'music'
+            ? `Category:${targetItem.year}_albums`
+            : `Category:${targetItem.year}_English-language_novels`
+          : undefined;
+      const overrideCat = targetItem.sourceCategory || targetYearCat;
+      if (overrideCat) {
+        await fetchPopularityBatch(cat, 0.05, Math.random, {
+          addToDistractorBank: true,
+          forceZeroOffset: true,
+          sourceCategoryOverride: overrideCat,
+          expectedYearOverride: targetItem.sourceCategory ? undefined : targetItem.year,
+        }).catch(() => []);
+      }
+    }
+  }
+
   for (let attempt = 0; attempt < 10; attempt++) {
     const stats = countUnusedLiveDistractors(
       cat,
@@ -2418,7 +2566,8 @@ export async function getNextLiveRoundItem(
           options?.usedDistractorKeys,
           targetKey,
           candidateItem.creator,
-          targetProgress
+          targetProgress,
+          candidateItem
         ),
         scanCoverForItem(candidateItem, scanPriority),
       ]);
@@ -2482,7 +2631,8 @@ export async function getNextLiveRoundItem(
       options?.usedDistractorKeys,
       targetKey,
       resolved.creator,
-      targetProgress
+      targetProgress,
+      resolved
     );
   }
 
@@ -2886,7 +3036,19 @@ export async function buildMultiplayerLiveRoomPool(
     const eligible = fetchedPoolByCat[chosenCat].filter(e =>
       canAcceptItem(e.item, !allowStrict, !allowStrict)
     );
-    const pickedEntry = eligible[Math.floor(Math.random() * eligible.length)];
+    const matchingRoundTargets = rawRoundItems.filter(it => it.category === chosenCat);
+    const ranked = eligible
+      .map(entry => {
+        let bestScore = 0;
+        for (const target of matchingRoundTargets) {
+          const s = scoreDistractorCloseness(target, entry.item);
+          if (s > bestScore) bestScore = s;
+        }
+        return { entry, bestScore };
+      })
+      .sort((a, b) => b.bestScore - a.bestScore);
+    const topWindow = ranked.slice(0, Math.min(4, ranked.length));
+    const pickedEntry = topWindow[Math.floor(Math.random() * topWindow.length)].entry;
     commitUsedItem(pickedEntry.item);
     rawDistractorItems.push(pickedEntry.item);
     distractorCounts[chosenCat]++;

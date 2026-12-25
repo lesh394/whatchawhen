@@ -9,6 +9,7 @@ import {
 interface PixelCoverProps {
   imageUrl: string;
   altText: string;
+  category?: 'music' | 'books' | 'movies' | 'art';
   targetTitle?: string;
   targetCreator?: string;
   altTitles?: string[];
@@ -22,6 +23,7 @@ interface PixelCoverProps {
 const PixelCoverInner: React.FC<PixelCoverProps> = ({
   imageUrl,
   altText,
+  category,
   targetTitle,
   targetCreator,
   altTitles,
@@ -50,6 +52,7 @@ const PixelCoverInner: React.FC<PixelCoverProps> = ({
         ? {
             title: targetTitle || altText,
             creator: targetCreator || '',
+            ...(category ? { category } : {}),
             ...(altTitles ? { altTitles } : {}),
             ...(altCreators ? { altCreators } : {}),
           }
@@ -93,7 +96,7 @@ const PixelCoverInner: React.FC<PixelCoverProps> = ({
     return () => {
       controller.abort();
     };
-  }, [imageUrl, pixelWidth, altText, targetTitle, targetCreator, altTitles, altCreators]);
+  }, [imageUrl, pixelWidth, altText, category, targetTitle, targetCreator, altTitles, altCreators]);
 
   const isCanvasDrawn = renderMode !== null && !hasError;
 

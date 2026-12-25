@@ -378,6 +378,7 @@ export async function scanCoverForItem(
   const target: CoverTargetText = {
     title: item.title,
     creator: item.creator,
+    category: item.category,
     ...(item.altTitles ? { altTitles: item.altTitles } : {}),
     ...(item.altCreators ? { altCreators: item.altCreators } : {}),
   };
