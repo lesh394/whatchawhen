@@ -269,6 +269,51 @@
   background: #995b30;
 }
 
+@keyframes loading-stripes {
+  0% {
+    background-position: 0 0;
+  }
+  100% {
+    background-position: 28px 0;
+  }
+}
+
+.pixel-progress-fill {
+  background-image: repeating-linear-gradient(
+    -45deg,
+    #4ade80,
+    #4ade80 7px,
+    #22c55e 7px,
+    #22c55e 14px
+  );
+  background-size: 28px 28px;
+  animation: loading-stripes 0.7s linear infinite;
+}
+
+@keyframes loading-indeterminate {
+  0% {
+    transform: translateX(-110%);
+  }
+  100% {
+    transform: translateX(310%);
+  }
+}
+
+.pixel-progress-indeterminate {
+  position: relative;
+  overflow: hidden;
+}
+
+.pixel-progress-indeterminate::after {
+  content: '';
+  position: absolute;
+  inset: 0;
+  width: 38%;
+  border-radius: 9999px;
+  background: linear-gradient(90deg, transparent 0%, #4ade80 35%, #86efac 50%, #4ade80 65%, transparent 100%);
+  animation: loading-indeterminate 1.25s ease-in-out infinite;
+}
+
 @media (prefers-reduced-motion: reduce) {
   .animate-float-gentle,
   .animate-float-sway,
@@ -276,7 +321,9 @@
   .animate-drift,
   .animate-heart-beat,
   .animate-shake,
-  .animate-fadeIn {
+  .animate-fadeIn,
+  .pixel-progress-fill,
+  .pixel-progress-indeterminate::after {
     animation: none !important;
   }
 }

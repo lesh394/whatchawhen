@@ -101,8 +101,9 @@ const PixelCoverInner: React.FC<PixelCoverProps> = ({
     <div className={`relative w-full h-full overflow-hidden select-none flex items-center justify-center ${className}`}>
       {/* 1. Loading Shimmer (prevents unmasked cover flash) */}
       {!isCanvasDrawn && !hasError && (
-        <div className={`absolute inset-0 ${placeholderBgClass} animate-pulse rounded flex items-center justify-center`}>
-          <span className="text-2xl opacity-50">{placeholderIcon}</span>
+        <div className={`absolute inset-0 ${placeholderBgClass} rounded flex flex-col items-center justify-center gap-2.5 px-6`}>
+          <span className="text-2xl opacity-70 animate-pulse">{placeholderIcon}</span>
+          <div className="w-2/3 max-w-[140px] bg-[#140a05] rounded-full h-1.5 border border-[#804a23]/80 pixel-progress-indeterminate" />
         </div>
       )}
 

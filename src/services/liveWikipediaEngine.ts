@@ -234,6 +234,7 @@ const BOOK_ADAPTED_CATEGORIES: CuratedWikiCategory[] = [
       'American_novels_adapted_into_films',
       'British_novels_adapted_into_films',
       'British_novels_adapted_into_television_shows',
+      "Children's_books_adapted_into_films",
     ],
     'curated',
     'large'
@@ -529,6 +530,23 @@ const MOVIE_STUDIO_CATEGORIES: CuratedWikiCategory[] = [
     'curated',
     'small'
   ),
+];
+
+const MOVIE_MAJOR_STUDIO_CATEGORIES: CuratedWikiCategory[] = [
+  ...makeWikiCats(
+    [
+      'Warner_Bros._films',
+      'Universal_Pictures_films',
+      'Paramount_Pictures_films',
+      'Columbia_Pictures_films',
+      '20th_Century_Fox_films',
+      'Metro-Goldwyn-Mayer_films',
+    ],
+    'curated',
+    'large'
+  ),
+  ...makeWikiCats(['New_Line_Cinema_films'], 'curated', 'medium'),
+  ...makeWikiCats(['DreamWorks_Animation_films'], 'curated', 'small'),
 ];
 
 const MOVIE_GENRE_CATEGORIES: CuratedWikiCategory[] = [
@@ -989,39 +1007,39 @@ export function meetsNotabilityThreshold(
   if (category === 'books') {
     if (isNonEnglish) return false;
     if (tier === 'prestige') {
-      return pageLength >= 5500 || (effectivePv7 >= 250 && pageLength >= 3500);
+      return pageLength >= 8000 || (effectivePv7 >= 450 && pageLength >= 5000);
     }
     if (tier === 'curated') {
-      return pageLength >= 8500 || (effectivePv7 >= 400 && pageLength >= 5000);
+      return pageLength >= 12000 || (effectivePv7 >= 700 && pageLength >= 7500);
     }
-    return pageLength >= 13000 || (effectivePv7 >= 600 && pageLength >= 7500);
+    return pageLength >= 18000 || (effectivePv7 >= 1000 && pageLength >= 11000);
   }
 
   if (category === 'music') {
     if (isNonEnglish) {
       if (tier === 'prestige') {
-        return pageLength >= 20000 || (effectivePv7 >= 1000 && pageLength >= 14000);
+        return pageLength >= 26000 || (effectivePv7 >= 1500 && pageLength >= 18000);
       }
-      return pageLength >= 34000 || (effectivePv7 >= 2000 && pageLength >= 22000);
+      return pageLength >= 38000 || (effectivePv7 >= 2600 && pageLength >= 26000);
     }
     if (tier === 'prestige') {
-      return pageLength >= 8500 || (effectivePv7 >= 250 && pageLength >= 5000);
+      return pageLength >= 12000 || (effectivePv7 >= 500 && pageLength >= 7500);
     }
     if (tier === 'curated') {
-      return pageLength >= 15500 || (effectivePv7 >= 450 && pageLength >= 10000);
+      return pageLength >= 20000 || (effectivePv7 >= 900 && pageLength >= 13000);
     }
-    return pageLength >= 22000 || (effectivePv7 >= 900 && pageLength >= 14000);
+    return pageLength >= 28000 || (effectivePv7 >= 1400 && pageLength >= 18000);
   }
 
   if (category === 'movies') {
     if (isNonEnglish) return false;
     if (tier === 'prestige') {
-      return pageLength >= 9000 || (effectivePv7 >= 400 && pageLength >= 5500);
+      return pageLength >= 14000 || (effectivePv7 >= 800 && pageLength >= 9000);
     }
     if (tier === 'curated') {
-      return pageLength >= 15000 || (effectivePv7 >= 600 && pageLength >= 9500);
+      return pageLength >= 22000 || (effectivePv7 >= 1200 && pageLength >= 14000);
     }
-    return pageLength >= 22000 || (effectivePv7 >= 900 && pageLength >= 14000);
+    return pageLength >= 30000 || (effectivePv7 >= 1800 && pageLength >= 20000);
   }
 
   // art
@@ -1029,9 +1047,9 @@ export function meetsNotabilityThreshold(
     return pageLength >= 16000 || (effectivePv7 >= 600 && pageLength >= 10000);
   }
   if (tier === 'prestige') {
-    return pageLength >= 5500 || (effectivePv7 >= 250 && pageLength >= 3800);
+    return pageLength >= 7500 || (effectivePv7 >= 400 && pageLength >= 5000);
   }
-  return pageLength >= 8000 || (effectivePv7 >= 350 && pageLength >= 5500);
+  return pageLength >= 11500 || (effectivePv7 >= 600 && pageLength >= 7500);
 }
 
 function isBadThumbnailUrl(url: string): boolean {
@@ -1298,6 +1316,7 @@ const ART_OTHER_MASTER_CATEGORIES: CuratedWikiCategory[] = ART_MASTER_ARTIST_CAT
 const BOOK_TIER1_ADAPTED_SLUGS = new Set([
   'Category:American_novels_adapted_into_films',
   'Category:British_novels_adapted_into_films',
+  "Category:Children's_books_adapted_into_films",
 ]);
 const BOOK_TIER1_ADAPTED_CATEGORIES: CuratedWikiCategory[] = BOOK_ADAPTED_CATEGORIES.filter(c =>
   BOOK_TIER1_ADAPTED_SLUGS.has(c.name)
@@ -1319,12 +1338,12 @@ function pickCategorySource(
 
   if (concreteCategory === 'music') {
     if (effectiveTier === 1) {
-      if (roll < 0.6) return pickFromCuratedList(MUSIC_PRESTIGE_CATEGORIES, rng);
+      if (roll < 0.78) return pickFromCuratedList(MUSIC_PRESTIGE_CATEGORIES, rng);
       return pickFromCuratedList(MUSIC_LABEL_CATEGORIES, rng);
     }
     if (effectiveTier === 2) {
-      if (roll < 0.3) return pickFromCuratedList(MUSIC_PRESTIGE_CATEGORIES, rng);
-      if (roll < 0.85) return pickFromCuratedList(MUSIC_LABEL_CATEGORIES, rng);
+      if (roll < 0.45) return pickFromCuratedList(MUSIC_PRESTIGE_CATEGORIES, rng);
+      if (roll < 0.88) return pickFromCuratedList(MUSIC_LABEL_CATEGORIES, rng);
       return pickFromCuratedList(MUSIC_STUDIO_PRODUCER_CATEGORIES, rng);
     }
     if (effectiveTier === 3) {
@@ -1354,13 +1373,13 @@ function pickCategorySource(
   if (concreteCategory === 'books') {
     if (effectiveTier === 1) {
       if (roll < 0.1) return pickFromCuratedList(BOOK_EARLY_CLASSIC_CATEGORIES, rng);
-      if (roll < 0.55) return pickFromCuratedList(BOOK_PRESTIGE_CATEGORIES, rng);
+      if (roll < 0.65) return pickFromCuratedList(BOOK_PRESTIGE_CATEGORIES, rng);
       return pickFromCuratedList(BOOK_TIER1_ADAPTED_CATEGORIES, rng);
     }
     if (effectiveTier === 2) {
       if (roll < 0.1) return pickFromCuratedList(BOOK_EARLY_CLASSIC_CATEGORIES, rng);
-      if (roll < 0.3) return pickFromCuratedList(BOOK_PRESTIGE_CATEGORIES, rng);
-      if (roll < 0.8) return pickFromCuratedList(BOOK_ADAPTED_CATEGORIES, rng);
+      if (roll < 0.48) return pickFromCuratedList(BOOK_PRESTIGE_CATEGORIES, rng);
+      if (roll < 0.9) return pickFromCuratedList(BOOK_ADAPTED_CATEGORIES, rng);
       return pickFromCuratedList(BOOK_GENRE_CATEGORIES, rng);
     }
     if (effectiveTier === 3) {
@@ -1388,13 +1407,13 @@ function pickCategorySource(
 
   if (concreteCategory === 'movies') {
     if (effectiveTier === 1) {
-      if (roll < 0.55) return pickFromCuratedList(MOVIE_PRESTIGE_CATEGORIES, rng);
+      if (roll < 0.58) return pickFromCuratedList(MOVIE_PRESTIGE_CATEGORIES, rng);
       return pickFromCuratedList(MOVIE_TIER1_DIRECTOR_CATEGORIES, rng);
     }
     if (effectiveTier === 2) {
-      if (roll < 0.25) return pickFromCuratedList(MOVIE_PRESTIGE_CATEGORIES, rng);
-      if (roll < 0.65) return pickFromCuratedList(MOVIE_ICONIC_DIRECTOR_CATEGORIES, rng);
-      return pickFromCuratedList(MOVIE_STUDIO_CATEGORIES, rng);
+      if (roll < 0.42) return pickFromCuratedList(MOVIE_PRESTIGE_CATEGORIES, rng);
+      if (roll < 0.85) return pickFromCuratedList(MOVIE_ICONIC_DIRECTOR_CATEGORIES, rng);
+      return pickFromCuratedList(MOVIE_MAJOR_STUDIO_CATEGORIES, rng);
     }
     if (effectiveTier === 3) {
       if (roll < 0.45) return pickFromCuratedList(MOVIE_STUDIO_CATEGORIES, rng);
@@ -1421,15 +1440,15 @@ function pickCategorySource(
   }
 
   if (effectiveTier === 1) {
-    if (roll < 0.55) return pickFromCuratedList(ART_PREMIER_MUSEUM_CATEGORIES, rng);
+    if (roll < 0.5) return pickFromCuratedList(ART_PREMIER_MUSEUM_CATEGORIES, rng);
     return pickFromCuratedList(ART_ICONIC_MASTER_CATEGORIES, rng);
   }
   if (effectiveTier === 2) {
     if (preferDiverseArt && roll < 0.5) {
       return pickFromCuratedList(ART_PREMIER_MUSEUM_CATEGORIES, rng);
     }
-    if (roll < 0.4) return pickFromCuratedList(ART_PREMIER_MUSEUM_CATEGORIES, rng);
-    if (roll < 0.8) return pickFromCuratedList(ART_MASTER_ARTIST_CATEGORIES, rng);
+    if (roll < 0.45) return pickFromCuratedList(ART_PREMIER_MUSEUM_CATEGORIES, rng);
+    if (roll < 0.9) return pickFromCuratedList(ART_MASTER_ARTIST_CATEGORIES, rng);
     return pickFromCuratedList(ART_BROAD_MUSEUM_MOVEMENT_CATEGORIES, rng);
   }
   if (effectiveTier === 3) {
@@ -1656,7 +1675,7 @@ export function computeSearchOffset(
   progress: number,
   rng: () => number = Math.random
 ): number {
-  const maxReach = Math.max(0, Math.min(9000, Math.floor(approxSize * 0.65) - 20));
+  const maxReach = Math.max(0, Math.min(5000, Math.floor(approxSize * 0.45) - 20));
   if (maxReach <= 0 || progress <= 0.01) {
     return 0;
   }
@@ -2043,6 +2062,7 @@ export interface LiveRoundFetchOptions {
   totalRounds?: number;
   runSeenSlugs?: ReadonlySet<string>;
   scanPriority?: 'high' | 'low';
+  onProgress?: (stage: string, percent: number) => void;
 }
 
 async function resolveSafeCoverWithBudget(
@@ -2210,7 +2230,10 @@ export async function getNextLiveRoundItem(
   let resolved: CulturalItem | null = null;
   let shouldPrewarmBackground = false;
   const maxCoverSafetyAttempts =
-    concreteCategory === 'art' || typeof document === 'undefined' ? 1 : 3;
+    concreteCategory === 'art' || typeof document === 'undefined' ? 1 : 8;
+  const emitProgress = (stage: string, pct: number) => {
+    options?.onProgress?.(stage, pct);
+  };
 
   const pickNextCandidateItem = async (): Promise<CulturalItem> => {
     popularityPool[concreteCategory] = popularityPool[concreteCategory].filter(
@@ -2369,8 +2392,20 @@ export async function getNextLiveRoundItem(
   let distractorsPreparedForResolved = false;
 
   for (let safeTry = 0; safeTry < maxCoverSafetyAttempts; safeTry++) {
+    emitProgress(
+      safeTry === 0
+        ? 'Grabbing a popular pick from Wikipedia...'
+        : 'Cover unsure — finding a cleaner pick...',
+      safeTry === 0 ? 22 : Math.min(78, 36 + safeTry * 6)
+    );
     const candidateItem = await pickNextCandidateItem();
     seenSlugs.add(candidateItem.wikiSlug);
+    emitProgress(
+      safeTry === 0
+        ? 'Checking cover text blur...'
+        : `Checking replacement cover (${safeTry + 1}/${maxCoverSafetyAttempts})...`,
+      safeTry === 0 ? 48 : Math.min(82, 42 + safeTry * 6)
+    );
 
     let scanResult: Awaited<ReturnType<typeof scanCoverForItem>> = null;
     if (safeTry === 0 && minUnusedTarget > 0) {
@@ -2395,6 +2430,7 @@ export async function getNextLiveRoundItem(
 
     if (!scanResult || scanResult.isCoverSafeToUse) {
       resolved = candidateItem;
+      emitProgress('Cover locked & ready!', 92);
       break;
     }
 
@@ -2402,6 +2438,34 @@ export async function getNextLiveRoundItem(
     if (scanResult.titleConfidence > bestBackupConfidence) {
       bestBackupConfidence = scanResult.titleConfidence;
       bestBackup = candidateItem;
+    }
+  }
+
+  // If all live candidates failed strict safety check, scan up to 6 unseen curated classics before falling back
+  if (!resolved && concreteCategory !== 'art' && typeof document !== 'undefined') {
+    const curatedCandidates = shuffleInPlace(
+      CULTURAL_ITEMS.filter(it => it.category === concreteCategory && !isBlockedInRun(it))
+    ).slice(0, 6);
+    for (let cIdx = 0; cIdx < curatedCandidates.length; cIdx++) {
+      emitProgress('Scanning classic backup cover...', Math.min(88, 76 + cIdx * 2));
+      const curatedBase: CulturalItem = {
+        ...curatedCandidates[cIdx],
+        familiarityTier: staticTierCache.get(curatedCandidates[cIdx].id) ?? 1,
+      };
+      const curatedResolved = await resolveSafeCoverWithBudget(curatedBase, 1800);
+      const curatedScan = await scanCoverForItem(curatedResolved, scanPriority);
+      if (!curatedScan || curatedScan.isCoverSafeToUse) {
+        recordSeenWork(curatedResolved);
+        seenSlugs.add(curatedResolved.wikiSlug);
+        resolved = curatedResolved;
+        distractorsPreparedForResolved = false;
+        emitProgress('Cover locked & ready!', 92);
+        break;
+      }
+      if (curatedScan.titleConfidence > bestBackupConfidence) {
+        bestBackupConfidence = curatedScan.titleConfidence;
+        bestBackup = curatedResolved;
+      }
     }
   }
 
@@ -2701,32 +2765,60 @@ export async function buildMultiplayerLiveRoomPool(
       return pickFromPopularityEntries(candidates, targetP, Math.random, targetT)?.item || null;
     };
 
-    let chosen = findBestInPool(slotProgress, slotTier);
-    if (!chosen) {
-      for (let attempt = 0; attempt < 3 && !chosen; attempt++) {
-        await pullPopularityForCat(workCat, slotProgress, attempt >= 2 && slotTier <= 2, slotTier);
-        chosen = findBestInPool(slotProgress, slotTier);
-      }
-    }
+    let chosen: CulturalItem | null = null;
+    const maxMpSafetyTries = workCat === 'art' || typeof document === 'undefined' ? 1 : 3;
+    let bestMpBackup: CulturalItem | null = null;
+    let bestMpConf = -1;
 
-    // Fallback to alphabetical category walker if CirrusSearch returned nothing
-    if (!chosen) {
-      for (let pass = 0; pass < 4 && !chosen; pass++) {
-        const liveBatch = await fetchLiveBatch(workCat, Math.random, pass >= 3, pass >= 1, 'auto', false);
-        const candidates = shuffleInPlace([...liveBatch]).filter(it =>
-          canAcceptItem(it, pass >= 2, pass >= 3)
-        );
-        if (candidates.length > 0) {
-          chosen = candidates[0];
+    for (let safetyTry = 0; safetyTry < maxMpSafetyTries; safetyTry++) {
+      let cand = findBestInPool(slotProgress, slotTier);
+      if (!cand) {
+        for (let attempt = 0; attempt < 3 && !cand; attempt++) {
+          await pullPopularityForCat(workCat, slotProgress, attempt >= 2 && slotTier <= 2, slotTier);
+          cand = findBestInPool(slotProgress, slotTier);
         }
       }
+
+      // Fallback to alphabetical category walker if CirrusSearch returned nothing
+      if (!cand) {
+        for (let pass = 0; pass < 4 && !cand; pass++) {
+          const liveBatch = await fetchLiveBatch(workCat, Math.random, pass >= 3, pass >= 1, 'auto', false);
+          const candidates = shuffleInPlace([...liveBatch]).filter(it =>
+            canAcceptItem(it, pass >= 2, pass >= 3)
+          );
+          if (candidates.length > 0) {
+            cand = candidates[0];
+          }
+        }
+      }
+
+      if (!cand) break;
+      if (workCat === 'art' || typeof document === 'undefined') {
+        chosen = cand;
+        break;
+      }
+
+      const scan = await scanCoverForItem(cand, 'low');
+      if (!scan || scan.isCoverSafeToUse) {
+        chosen = cand;
+        break;
+      }
+      usedSlugs.add(cand.wikiSlug.toLowerCase());
+      if (scan.titleConfidence > bestMpConf) {
+        bestMpConf = scan.titleConfidence;
+        bestMpBackup = cand;
+      }
     }
 
-          if (chosen) {
-            commitUsedItem(chosen);
-            rawRoundItems.push({ ...chosen, familiarityTier: chosen.familiarityTier ?? slotTier });
-            roundCounts[chosen.category]++;
-          }
+    if (!chosen && bestMpBackup) {
+      chosen = bestMpBackup;
+    }
+
+    if (chosen) {
+      commitUsedItem(chosen);
+      rawRoundItems.push({ ...chosen, familiarityTier: chosen.familiarityTier ?? slotTier });
+      roundCounts[chosen.category]++;
+    }
   }
 
   // Stock distractors from a matching popularity range so Easy & Normal choices fit the level difficulty

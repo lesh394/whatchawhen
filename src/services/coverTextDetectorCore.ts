@@ -481,6 +481,24 @@ function rotate90Rgba(
   return { rgba: out, width: outW, height: outH };
 }
 
+function rotate180Rgba(
+  rgba: Uint8Array | Uint8ClampedArray,
+  w: number,
+  h: number
+): Uint8Array {
+  const out = new Uint8Array(w * h * 4);
+  const total = w * h;
+  for (let i = 0; i < total; i++) {
+    const si = i * 4;
+    const di = (total - 1 - i) * 4;
+    out[di] = rgba[si];
+    out[di + 1] = rgba[si + 1];
+    out[di + 2] = rgba[si + 2];
+    out[di + 3] = rgba[si + 3];
+  }
+  return out;
+}
+
 function chromaEdgePop(rgba: Uint8Array | Uint8ClampedArray, w: number, h: number): Uint8Array {
   const total = w * h;
   const bins = new Map<number, { count: number; sumR: number; sumG: number; sumB: number }>();
@@ -990,6 +1008,30 @@ interface TargetProfile {
   compactCreatorTargets: string[];
 }
 
+function tokenizeWithContractions(raw: string): {
+  tokens: string[];
+  compact: string;
+} {
+  const joined = (raw || '').replace(/['’](?=[a-zA-Z])/g, '');
+  const norm = normalizeAsciiAlphaNum(joined);
+  if (!norm) return { tokens: [], compact: '' };
+  const rawTokens = norm.split(' ').filter(Boolean);
+  const expanded: string[] = [];
+  for (const t of rawTokens) {
+    expanded.push(t);
+  }
+  // For possessives like "Mama's", also add stem ("mama") when stem length >= 3
+  const possessiveRe = /([a-zA-Z0-9]{3,})['’]s\b/g;
+  let m: RegExpExecArray | null;
+  while ((m = possessiveRe.exec(raw || '')) !== null) {
+    const stem = normalizeAsciiAlphaNum(m[1]).replace(/\s+/g, '');
+    if (stem.length >= 3 && !expanded.includes(stem)) {
+      expanded.push(stem);
+    }
+  }
+  return { tokens: expanded, compact: norm.replace(/\s+/g, '') };
+}
+
 function buildTargetProfile(target: CoverTargetText): TargetProfile {
   const rawTitles = [target.title, ...(target.altTitles || [])]
     .map(stripTrailingDisambiguator)
@@ -1005,33 +1047,33 @@ function buildTargetProfile(target: CoverTargetText): TargetProfile {
   const compactCreatorSet = new Set<string>();
 
   for (const rt of rawTitles) {
-    const norm = normalizeAsciiAlphaNum(rt);
-    if (!norm) continue;
-    const tokens = norm.split(' ').filter(Boolean);
+    const { tokens, compact } = tokenizeWithContractions(rt);
+    if (tokens.length === 0) continue;
     const nonStop = tokens.filter((t) => !TITLE_STOPWORDS.has(t));
     const chosen = nonStop.length > 0 ? nonStop : tokens;
-    for (const t of chosen) titleContentSet.add(t);
+    const multiChar = chosen.filter((t) => t.length >= 2);
+    const finalChosen = multiChar.length > 0 ? multiChar : chosen;
+    for (const t of finalChosen) titleContentSet.add(t);
     if (nonStop.length > 0) {
       for (const t of tokens) {
         if (TITLE_STOPWORDS.has(t)) titleStopwords.add(t);
       }
     }
-    const compact = norm.replace(/\s+/g, '');
     if (compact.length >= 6) {
       compactTitleSet.add(compact);
     }
   }
 
   for (const rc of rawCreators) {
-    const norm = normalizeAsciiAlphaNum(rc);
-    if (!norm) continue;
-    const tokens = norm.split(' ').filter(Boolean);
+    const { tokens, compact } = tokenizeWithContractions(rc);
+    if (tokens.length === 0) continue;
     const nonStop = tokens.filter((t) => !TITLE_STOPWORDS.has(t) && t !== 'and');
     const chosen = nonStop.length > 0 ? nonStop : tokens;
-    for (const t of chosen) {
+    const multiChar = chosen.filter((t) => t.length >= 2);
+    const finalChosen = multiChar.length > 0 ? multiChar : chosen;
+    for (const t of finalChosen) {
       creatorContentSet.add(t);
     }
-    const compact = norm.replace(/\s+/g, '');
     if (compact.length >= 6) {
       compactCreatorSet.add(compact);
     }
@@ -1055,22 +1097,48 @@ function tokenMatchScore(
   targetTok: string,
   ocrTokens: string[],
   ocrCompact: string,
-  ocrConf: number
+  ocrConf: number,
+  hasOtherMatchedToken = false
 ): number {
   const len = targetTok.length;
   const isPureDigits = /^\d+$/.test(targetTok);
 
-  if (len <= 2 || isPureDigits) {
-    return ocrConf >= 0.5 && ocrTokens.some((ot) => ot === targetTok) ? 1.0 : 0;
+  if (len === 1) {
+    return ocrConf >= 0.78 && ocrCompact === targetTok ? 1.0 : 0;
+  }
+
+  if (len === 2 || isPureDigits) {
+    return ocrConf >= 0.58 && ocrTokens.some((ot) => ot === targetTok) ? 1.0 : 0;
   }
 
   if (len === 3) {
-    return ocrTokens.some((ot) => ot === targetTok) ? 1.0 : 0;
+    if (ocrConf >= 0.55 && ocrTokens.some((ot) => ot === targetTok)) return 1.0;
+    if (hasOtherMatchedToken && ocrConf >= 0.72) {
+      for (const ot of ocrTokens) {
+        if (ot.length === 3 && ocrWeightedDistance(ot, targetTok) <= 0.6) {
+          return 0.78;
+        }
+      }
+      // Also allow 3-char confusable match at end/inside compact OCR when anchored by another match
+      if (ocrCompact.length >= 4) {
+        for (let start = 0; start <= ocrCompact.length - 3; start++) {
+          const sub = ocrCompact.slice(start, start + 3);
+          if (sub === targetTok || ocrWeightedDistance(sub, targetTok) <= 0.6) {
+            return 0.78;
+          }
+        }
+      }
+    }
+    return 0;
   }
 
   // Exact token or direct compact containment
-  if (ocrTokens.some((ot) => ot === targetTok)) return 1.0;
-  if (ocrCompact.includes(targetTok)) return 0.96;
+  if (ocrConf >= 0.42) {
+    if (ocrTokens.some((ot) => ot === targetTok)) return 1.0;
+    if (ocrCompact.includes(targetTok)) return 0.96;
+  }
+
+  if (ocrConf < 0.52) return 0;
 
   let bestScore = 0;
 
@@ -1154,20 +1222,20 @@ export function matchOcrToTarget(
   let bestTitleScore = 0;
   let bestCreatorScore = 0;
 
-  const evalToken = (tok: string): number => {
+  const evalToken = (tok: string, hasAnchor: boolean): number => {
     const isNum = /^\d+$/.test(tok);
     const toks = isNum ? rawTokens : cleanTokens;
     const comp = isNum ? rawCompact : cleanCompact;
-    let score = tokenMatchScore(tok, toks, comp, ocrConf);
+    let score = tokenMatchScore(tok, toks, comp, ocrConf, hasAnchor);
     if (score === 0 && !isNum && cursiveCompact !== cleanCompact) {
       const cursiveTarget = normalizeCursiveBigrams(tok);
-      score = tokenMatchScore(cursiveTarget, cursiveTokens, cursiveCompact, ocrConf) * 0.9;
+      score = tokenMatchScore(cursiveTarget, cursiveTokens, cursiveCompact, ocrConf, hasAnchor) * 0.9;
     }
     return score;
   };
 
   for (const tok of profile.titleContentTokens) {
-    const score = evalToken(tok);
+    const score = evalToken(tok, false);
     if (score > 0) {
       matchedTitleTokens.push(tok);
       bestTitleScore = Math.max(bestTitleScore, score);
@@ -1175,10 +1243,30 @@ export function matchOcrToTarget(
   }
 
   for (const tok of profile.creatorContentTokens) {
-    const score = evalToken(tok);
+    const score = evalToken(tok, false);
     if (score > 0) {
       matchedCreatorTokens.push(tok);
       bestCreatorScore = Math.max(bestCreatorScore, score);
+    }
+  }
+
+  // Second pass: if at least one token matched, allow 3-char confusable tokens (e.g. "Cun" -> "Gun" in "Mama's Cun")
+  if (matchedTitleTokens.length + matchedCreatorTokens.length >= 1) {
+    for (const tok of profile.titleContentTokens) {
+      if (tok.length !== 3 || matchedTitleTokens.includes(tok)) continue;
+      const score = evalToken(tok, true);
+      if (score > 0) {
+        matchedTitleTokens.push(tok);
+        bestTitleScore = Math.max(bestTitleScore, score);
+      }
+    }
+    for (const tok of profile.creatorContentTokens) {
+      if (tok.length !== 3 || matchedCreatorTokens.includes(tok)) continue;
+      const score = evalToken(tok, true);
+      if (score > 0) {
+        matchedCreatorTokens.push(tok);
+        bestCreatorScore = Math.max(bestCreatorScore, score);
+      }
     }
   }
 
@@ -1195,8 +1283,10 @@ export function matchOcrToTarget(
         const minLcs = compact.length >= 8 ? 0.55 : 0.52;
         if (sim >= minSim && lcsRatio >= minLcs) {
           bestTitleScore = Math.max(bestTitleScore, sim);
-          if (matchedTitleTokens.length === 0) {
-            matchedTitleTokens.push(...profile.titleContentTokens);
+          for (const tok of profile.titleContentTokens) {
+            if (!matchedTitleTokens.includes(tok)) {
+              matchedTitleTokens.push(tok);
+            }
           }
         }
       }
@@ -1209,8 +1299,10 @@ export function matchOcrToTarget(
         const minLcs = compact.length >= 8 ? 0.55 : 0.52;
         if (sim >= minSim && lcsRatio >= minLcs) {
           bestCreatorScore = Math.max(bestCreatorScore, sim);
-          if (matchedCreatorTokens.length === 0) {
-            matchedCreatorTokens.push(...profile.creatorContentTokens);
+          for (const tok of profile.creatorContentTokens) {
+            if (!matchedCreatorTokens.includes(tok)) {
+              matchedCreatorTokens.push(tok);
+            }
           }
         }
       }
@@ -2418,7 +2510,89 @@ export async function detectCoverTextMaskCore(
       vy0: number,
       vy1: number
     ) => {
+      const boxW = Math.max(1, vx1 - vx0 + 1);
+      const boxH = Math.max(1, vy1 - vy0 + 1);
+      const isTallVerticalBox =
+        (cand.isVertical || boxH > boxW * 1.35) &&
+        cand.sourcePass !== 'rot90cw' &&
+        cand.sourcePass !== 'rot90ccw' &&
+        boxH >= 18 &&
+        cand.area >= 40 &&
+        cand.maxP >= 0.55;
+
+      let bestRec: RecNetResult = { text: '', confidence: 0 };
+      let bestMatch: OcrMatchResult = { kind: 'unreadable', matchedRole: null, matchedTokens: [], matchScore: 0 };
       let orientedCrop: { rgba: Uint8Array; width: number; height: number } | null = null;
+
+      if (isTallVerticalBox) {
+        const padX = clamp(Math.round(boxW * 0.75 + 4), 6, Math.round(viewW * 0.14));
+        const padY = clamp(Math.round(boxW * 0.8 + 4), 6, Math.round(viewH * 0.14));
+        const vCrop = cropRgbaRect(viewRgba, viewW, viewH, vx0 - padX, vy0 - padY, vx1 + padX, vy1 + padY);
+        const rotCw = rotate90Rgba(vCrop.rgba, vCrop.width, vCrop.height, 'cw');
+        const rotCcw = rotate90Rgba(vCrop.rgba, vCrop.width, vCrop.height, 'ccw');
+
+        const tryRec = async (src: { rgba: Uint8Array; width: number; height: number }) => {
+          const inp = rgbaToPaddleRecBgrChw(src.rgba, src.width, src.height);
+          const rec = await runRecNet(inp.tensor, inp.height, inp.width);
+          const m = matchOcrToTarget(rec.text, rec.confidence, targetText);
+          return { rec, m };
+        };
+
+        const cwRes = await tryRec(rotCw);
+        bestRec = cwRes.rec;
+        bestMatch = cwRes.m;
+
+        if (bestMatch.kind !== 'match') {
+          const ccwRes = await tryRec(rotCcw);
+          if (
+            ccwRes.m.kind === 'match' ||
+            (bestMatch.kind === 'unreadable' && (ccwRes.m.kind === 'non-target' || ccwRes.rec.confidence > bestRec.confidence))
+          ) {
+            bestRec = ccwRes.rec;
+            bestMatch = ccwRes.m;
+          }
+        }
+
+        if (bestMatch.kind === 'unreadable' && Date.now() - scanStartMs < 3200) {
+          const cwStr = {
+            rgba: localContrastStretch(rotCw.rgba, rotCw.width, rotCw.height),
+            width: rotCw.width,
+            height: rotCw.height,
+          };
+          const cwStrRes = await tryRec(cwStr);
+          if (
+            cwStrRes.m.kind === 'match' ||
+            (bestMatch.kind === 'unreadable' && (cwStrRes.m.kind === 'non-target' || cwStrRes.rec.confidence > bestRec.confidence))
+          ) {
+            bestRec = cwStrRes.rec;
+            bestMatch = cwStrRes.m;
+          }
+        }
+
+        if (bestMatch.kind === 'unreadable' && Date.now() - scanStartMs < 3200) {
+          const ccwStr = {
+            rgba: localContrastStretch(rotCcw.rgba, rotCcw.width, rotCcw.height),
+            width: rotCcw.width,
+            height: rotCcw.height,
+          };
+          const ccwStrRes = await tryRec(ccwStr);
+          if (
+            ccwStrRes.m.kind === 'match' ||
+            (bestMatch.kind === 'unreadable' && (ccwStrRes.m.kind === 'non-target' || ccwStrRes.rec.confidence > bestRec.confidence))
+          ) {
+            bestRec = ccwStrRes.rec;
+            bestMatch = ccwStrRes.m;
+          }
+        }
+
+        cand.recText = bestRec.text;
+        cand.recConf = bestRec.confidence;
+        cand.match = bestMatch;
+        registerMatchCoverage(bestMatch);
+        allCandidates.push(cand);
+        return;
+      }
+
       if (viewRgba === fineRgba && !cand.isVertical && cand.pixels && cand.pixels.length >= 40) {
         const autoOb = cand.orientedBox ?? computeOrientedBoxFromPixels(cand.pixels, maskW);
         if (autoOb) {
@@ -2439,8 +2613,8 @@ export async function detectCoverTextMaskCore(
             return runRecNet(tensor, height, width);
           })()
         : await recognizeBoxOnView(viewRgba, viewW, viewH, vx0, vx1, vy0, vy1, runRecNet, 1.0);
-      let bestRec = rec1;
-      let bestMatch = matchOcrToTarget(rec1.text, rec1.confidence, targetText);
+      bestRec = rec1;
+      bestMatch = matchOcrToTarget(rec1.text, rec1.confidence, targetText);
 
       // For non-matching boxes on coarse/enhanced views, also check natural fineRgba
       if (bestMatch.kind !== 'match' && viewRgba !== fineRgba && !cand.isVertical && cand.sourcePass !== 'rotNeg20' && cand.sourcePass !== 'rotPos20') {
@@ -2562,6 +2736,35 @@ export async function detectCoverTextMaskCore(
         }
       }
 
+      // 180-degree rotated retry for upside-down border / frame text (e.g. Mama's Gun bottom edge)
+      if (
+        bestMatch.kind !== 'match' &&
+        !skipMicroCreditRetries &&
+        !cand.isVertical &&
+        cand.bw >= cand.bh * 2.0 &&
+        cand.area >= 120 &&
+        cand.meanP >= 0.55 &&
+        Date.now() - scanStartMs < 3500
+      ) {
+        const bh = Math.max(2, vy1 - vy0 + 1);
+        const padX = clamp(Math.round(bh * 0.65 + 4), 6, Math.round(viewW * 0.14));
+        const padY = clamp(Math.round(bh * 0.8 + 4), 5, Math.round(viewH * 0.14));
+        const baseCrop =
+          orientedCrop ??
+          cropRgbaRect(viewRgba, viewW, viewH, vx0 - padX, vy0 - padY, vx1 + padX, vy1 + padY);
+        const flipped = rotate180Rgba(baseCrop.rgba, baseCrop.width, baseCrop.height);
+        const { tensor, width, height } = rgbaToPaddleRecBgrChw(flipped, baseCrop.width, baseCrop.height);
+        const rec180 = await runRecNet(tensor, height, width);
+        const match180 = matchOcrToTarget(rec180.text, rec180.confidence, targetText);
+        if (
+          match180.kind === 'match' ||
+          (bestMatch.kind === 'unreadable' && match180.kind === 'non-target' && rec180.confidence >= 0.72)
+        ) {
+          bestRec = rec180;
+          bestMatch = match180;
+        }
+      }
+
       cand.recText = bestRec.text;
       cand.recConf = bestRec.confidence;
       cand.match = bestMatch;
@@ -2599,8 +2802,69 @@ export async function detectCoverTextMaskCore(
       );
     }
 
+    const PRIMARY_UNREADABLE_PASSES = new Set([
+      'tierA-fine',
+      'tierB-224',
+      'contrastStretch',
+      'adaptiveStrokeEnhance',
+      'rot90cw',
+      'rot90ccw',
+    ]);
+
+    const getMaskCoverageForBox = (
+      mask: Uint8Array,
+      w: number,
+      h: number,
+      box: { minX: number; maxX: number; minY: number; maxY: number }
+    ): number => {
+      const x0 = clamp(box.minX, 0, w - 1);
+      const x1 = clamp(box.maxX, 0, w - 1);
+      const y0 = clamp(box.minY, 0, h - 1);
+      const y1 = clamp(box.maxY, 0, h - 1);
+      let hit = 0;
+      let total = 0;
+      for (let y = y0; y <= y1; y++) {
+        const row = y * w;
+        for (let x = x0; x <= x1; x++) {
+          total++;
+          if (mask[row + x] !== 0) hit++;
+        }
+      }
+      return total > 0 ? hit / total : 0;
+    };
+
+    const hasStrongUnresolvedUnreadable = (): boolean => {
+      const covSatisfied = isCoverageSatisfied();
+      const minArea = covSatisfied
+        ? Math.max(180, Math.round(maskW * maskH * 0.0045))
+        : Math.max(90, Math.round(maskW * maskH * 0.002));
+      const matches = allCandidates.filter((k) => k.match.kind === 'match');
+      const nonTargets = allCandidates.filter((nt) => nt.match.kind === 'non-target' && nt.recConf >= 0.68);
+      return allCandidates.some((c) => {
+        if (c.match.kind !== 'unreadable') return false;
+        if (!PRIMARY_UNREADABLE_PASSES.has(c.sourcePass)) return false;
+        if (c.area < minArea || c.meanP < 0.65 || c.maxP < 0.88) return false;
+        if (Math.max(c.bw, c.bh) < Math.min(c.bw, c.bh) * 1.4) return false;
+        if (covSatisfied && Math.min(c.bw, c.bh) < 12) return false;
+        const coveredByMatch = matches.some((m) =>
+          computeBoxCoverageOfNew(
+            {
+              minX: Math.max(0, m.minX - m.pad),
+              maxX: Math.min(maskW - 1, m.maxX + m.pad),
+              minY: Math.max(0, m.minY - m.pad),
+              maxY: Math.min(maskH - 1, m.maxY + m.pad),
+            },
+            c
+          ) >= 0.4
+        );
+        if (coveredByMatch) return false;
+        const coveredByNonTarget = nonTargets.some((nt) => computeBoxCoverageOfNew(nt, c) >= 0.5);
+        return !coveredByNonTarget;
+      });
+    };
+
     // --- Tier B: Coarser scales (224/128) + Handwritten / Stylized / Sideways / Tilted views ---
-    if (!isCoverageSatisfied()) {
+    if (!isCoverageSatisfied() || hasStrongUnresolvedUnreadable()) {
       const maxDim = Math.max(maskW, maskH);
       const s224 = computeDbNetTargetSize(srcW, srcH, 224, 1.0);
       const s128 = computeDbNetTargetSize(srcW, srcH, 128, 1.0);
@@ -2662,6 +2926,20 @@ export async function detectCoverTextMaskCore(
           }),
         },
         {
+          name: 'rot90cw',
+          buildView: () => {
+            const rot = rotate90Rgba(getR320(), s320.width, s320.height, 'cw');
+            return { ...rot, rot: 'cw' };
+          },
+        },
+        {
+          name: 'rot90ccw',
+          buildView: () => {
+            const rot = rotate90Rgba(getR320(), s320.width, s320.height, 'ccw');
+            return { ...rot, rot: 'ccw' };
+          },
+        },
+        {
           name: 'morphCloseBright',
           buildView: () => ({
             rgba: morphCloseLuma(getR320(), s320.width, s320.height, false),
@@ -2678,20 +2956,6 @@ export async function detectCoverTextMaskCore(
               width: stretchW,
               height: stretchH,
             };
-          },
-        },
-        {
-          name: 'rot90cw',
-          buildView: () => {
-            const rot = rotate90Rgba(getR320(), s320.width, s320.height, 'cw');
-            return { ...rot, rot: 'cw' };
-          },
-        },
-        {
-          name: 'rot90ccw',
-          buildView: () => {
-            const rot = rotate90Rgba(getR320(), s320.width, s320.height, 'ccw');
-            return { ...rot, rot: 'ccw' };
           },
         },
         {
@@ -2767,9 +3031,10 @@ export async function detectCoverTextMaskCore(
 
       let coreAddedCreatorOrUnreadable = false;
       let coreViewsFinished = false;
+      let rot90Finished = false;
       for (const spec of tierBSpecs) {
         if (spec.enabled === false) continue;
-        if (isCoverageSatisfied()) break;
+        if (isCoverageSatisfied() && !hasStrongUnresolvedUnreadable()) break;
 
         const isCoreView =
           spec.name === 'tierB-224' ||
@@ -2787,6 +3052,7 @@ export async function detectCoverTextMaskCore(
 
         const boxes = extractProbBoxes(prob, view.width, view.height, false);
         for (const vb of boxes) {
+          if (coreViewsFinished && Date.now() - scanStartMs >= 4800) break;
           let mMinX: number;
           let mMaxX: number;
           let mMinY: number;
@@ -2976,22 +3242,33 @@ export async function detectCoverTextMaskCore(
 
         if (spec.name === 'adaptiveStrokeEnhance') {
           coreViewsFinished = true;
-          // 1. Text-free cover exit: no boxes found across tierA-fine + core enhanced views
-          if (allCandidates.length === 0) break;
-
-          // 2. All-text-already-read exit: title satisfied, nothing unreadable, core views found no new creator/unreadable boxes
+          // All-text-already-read exit: title satisfied, nothing unreadable, core views found no new creator/unreadable boxes
           const hasUnresolvedUnreadable = allCandidates.some(
             (c) => c.match.kind === 'unreadable' && c.area >= 45 && c.maxP >= 0.72
           );
-          if (isTitleSatisfied() && !hasUnresolvedUnreadable && !coreAddedCreatorOrUnreadable) {
+          if (
+            isTitleSatisfied() &&
+            !hasUnresolvedUnreadable &&
+            !coreAddedCreatorOrUnreadable &&
+            !hasStrongUnresolvedUnreadable()
+          ) {
             break;
           }
         }
 
-        if (coreViewsFinished) {
+        if (spec.name === 'rot90ccw') {
+          rot90Finished = true;
+          // Text-free cover exit only after upright + 90-degree rotated scans find zero boxes
+          if (allCandidates.length === 0) break;
+        }
+
+        if (coreViewsFinished && Date.now() - scanStartMs >= 4800) {
+          break;
+        }
+        if (coreViewsFinished && rot90Finished) {
           const elapsedMs = Date.now() - scanStartMs;
           // Bound total scan time well below WARM_WORKER_TIMEOUT_MS (12s) so dense billing blocks never trigger banded fallback
-          if ((isTitleSatisfied() && elapsedMs >= 2200) || elapsedMs >= 5500) {
+          if (isTitleSatisfied() && !hasStrongUnresolvedUnreadable() && elapsedMs >= 2400) {
             break;
           }
         }
@@ -3197,33 +3474,45 @@ export async function detectCoverTextMaskCore(
       }
     }
 
-    // Compute calibrated confidence [0..1] for gating >50% unsure covers
+    // Compute calibrated confidence [0..1] for strict uncertainty gating
     const directlyMatched = finalKept.filter((c) => c.match.kind === 'match');
-    const hasUnresolvedUnreadable = allCandidates.some((c) => {
-      if (keptSet.has(c) || c.match.kind !== 'unreadable') return false;
-      if (c.meanP < 0.62 || c.maxP < 0.88 || c.area < 70) return false;
-      const coveredByKept = finalKept.some((k) => computeBoxCoverageOfNew(k, c) >= 0.5);
-      const coveredByNonTarget = finalNonTargets.some(
-        (nt) => nt.recConf >= 0.72 && computeBoxCoverageOfNew(nt, c) >= 0.5
+    const covSatisfiedFinal = isCoverageSatisfied();
+    const minFinalUnreadableArea = covSatisfiedFinal
+      ? Math.max(180, Math.round(maskW * maskH * 0.0045))
+      : Math.max(90, Math.round(maskW * maskH * 0.002));
+    const confidentNonTargets = allCandidates.filter(
+      (nt) => nt.match.kind === 'non-target' && nt.recConf >= 0.68
+    );
+    const hasUnmaskedProminentUnreadable = allCandidates.some((c) => {
+      if (c.match.kind !== 'unreadable') return false;
+      if (!PRIMARY_UNREADABLE_PASSES.has(c.sourcePass)) return false;
+      if (c.area < minFinalUnreadableArea || c.meanP < 0.68 || c.maxP < 0.9) return false;
+      if (Math.max(c.bw, c.bh) < Math.min(c.bw, c.bh) * 1.5) return false;
+      if (covSatisfiedFinal && Math.min(c.bw, c.bh) < 12) return false;
+      if (getMaskCoverageForBox(dilatedMask, maskW, maskH, c) >= 0.45) return false;
+      const coveredByNonTarget = confidentNonTargets.some(
+        (nt) => computeBoxCoverageOfNew(nt, c) >= 0.5
       );
-      return !coveredByKept && !coveredByNonTarget;
+      return !coveredByNonTarget;
     });
+    const { regionCount, maskedPixels } = countMaskRegions(dilatedMask, maskW, maskH);
+    const maskedAreaRatio = maskedPixels / Math.max(1, maskW * maskH);
 
     let titleConfidence = 0;
-    if (allCandidates.length === 0) {
-      titleConfidence = 0.95;
-    } else if (usedUnreadableFallback) {
-      titleConfidence = 0.25;
+    if (usedUnreadableFallback) {
+      titleConfidence = 0.2;
+    } else if (allCandidates.length === 0) {
+      const heuristicCheck = detectHeuristicGlyphBoxes(rgba, srcW, srcH, maskW, maskH);
+      const hasHighConfHeuristic = heuristicCheck.some((hb) => hb.highConfidenceBlock);
+      titleConfidence = hasHighConfHeuristic ? 0.3 : 0.9;
     } else if (directlyMatched.length === 0) {
       const hasUnreadable = allCandidates.some(
-        (c) => c.match.kind === 'unreadable' && c.area >= 45 && c.maxP >= 0.75
+        (c) => c.match.kind === 'unreadable' && c.area >= 45 && c.maxP >= 0.72
       );
       const allCleanNonTarget = allCandidates.every(
-        (c) => c.match.kind === 'non-target' && c.recConf >= 0.72
+        (c) => c.match.kind === 'non-target' && c.recConf >= 0.74
       );
-      titleConfidence = allCleanNonTarget && !hasUnreadable ? 0.95 : 0.25;
-    } else if (hasUnresolvedUnreadable && !isCoverageSatisfied()) {
-      titleConfidence = 0.3;
+      titleConfidence = allCleanNonTarget && !hasUnreadable ? 0.9 : 0.25;
     } else {
       let sumCert = 0;
       let minCert = 1;
@@ -3234,20 +3523,22 @@ export async function detectCoverTextMaskCore(
       }
       const meanCert = sumCert / directlyMatched.length;
       titleConfidence = Math.min(meanCert, minCert + 0.12);
+      if (!isTitleSatisfied() || hasUnmaskedProminentUnreadable || maskedAreaRatio > 0.42) {
+        titleConfidence = Math.min(titleConfidence, 0.35);
+      }
     }
 
-    const { regionCount, maskedPixels } = countMaskRegions(dilatedMask, maskW, maskH);
     return {
       mode: 'selective',
       maskWidth: maskW,
       maskHeight: maskH,
       mask: dilatedMask,
       regionCount,
-      maskedAreaRatio: maskedPixels / Math.max(1, maskW * maskH),
+      maskedAreaRatio,
       usedNeuralDetector: true,
       usedTextRecognizer,
       titleConfidence,
-      isCoverSafeToUse: titleConfidence >= 0.5,
+      isCoverSafeToUse: titleConfidence >= 0.62,
       matchedTexts: Array.from(new Set(matchedTexts)),
       rejectedTexts: Array.from(new Set(rejectedTexts)),
     };

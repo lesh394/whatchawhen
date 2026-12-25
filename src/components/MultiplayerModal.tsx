@@ -217,9 +217,12 @@ export const MultiplayerModal: React.FC<MultiplayerModalProps> = ({
             </div>
 
             {isGeneratingRoom ? (
-              <div className="px-3 py-2.5 rounded bg-[#140903] border border-[#8a4b27] text-amber-300 font-pixel-ui text-[11px] flex items-center gap-2">
-                <RefreshCw className="w-3.5 h-3.5 animate-spin shrink-0" />
-                <span>Pulling fresh random Wikipedia picks &amp; locking covers...</span>
+              <div className="px-3 py-2.5 rounded bg-[#140903] border border-[#8a4b27] text-amber-300 font-pixel-ui text-[11px] flex flex-col gap-2">
+                <div className="flex items-center gap-2">
+                  <RefreshCw className="w-3.5 h-3.5 animate-spin shrink-0" />
+                  <span>Pulling fresh random Wikipedia picks &amp; locking covers...</span>
+                </div>
+                <div className="w-full bg-[#1b0d06] rounded-full h-2 border border-[#804a23] pixel-progress-indeterminate" />
               </div>
             ) : (
               <div className="flex flex-col min-[420px]:flex-row gap-2">

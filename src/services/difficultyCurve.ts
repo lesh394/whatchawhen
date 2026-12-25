@@ -13,10 +13,10 @@ export interface TierWeights {
  * Heavily favors iconic/well-known items while keeping rarer picks possible.
  */
 export const STATIONARY_TIER_WEIGHTS: TierWeights = {
-  1: 0.56,
-  2: 0.29,
-  3: 0.11,
-  4: 0.04,
+  1: 0.72,
+  2: 0.21,
+  3: 0.05,
+  4: 0.02,
 };
 
 function clamp01(val: number): number {
@@ -101,10 +101,10 @@ export function deriveFamiliarityTier(params: DeriveTierInput): FamiliarityTier 
   } else {
     // Log-scaled 7-day Wikipedia views (~50 -> 0.0, ~2500 -> 0.65, ~20000+ -> 1.0)
     const pvLog = clamp01((Math.log10(Math.max(10, pageviews7d)) - 1.7) / 2.65);
-    score = 0.48 * pvLog + 0.22 * rankScore + 0.18 * normLen + 0.12 * sourceBonus;
+    score = 0.54 * pvLog + 0.2 * rankScore + 0.14 * normLen + 0.12 * sourceBonus;
   }
 
-  if (score >= 0.68) return 1;
+  if (score >= 0.65) return 1;
   if (score >= 0.46) return 2;
   if (score >= 0.26) return 3;
   return 4;
@@ -133,18 +133,18 @@ export function tierToSearchProgress(
   baseProgress: number,
   rng: () => number = Math.random
 ): number {
-  const u = Math.pow(clamp01(rng()), 1.4);
+  const u = Math.pow(clamp01(rng()), 1.7);
   let low = 0;
-  let high = 0.05;
+  let high = 0.03;
   if (tier === 2) {
-    low = 0.04;
-    high = 0.22;
+    low = 0.02;
+    high = 0.12;
   } else if (tier === 3) {
-    low = 0.2;
-    high = 0.55;
+    low = 0.1;
+    high = 0.32;
   } else if (tier === 4) {
-    low = 0.5;
-    high = 0.92;
+    low = 0.3;
+    high = 0.65;
   }
   const tierPos = low + (high - low) * u;
   return clamp01(tierPos * 0.85 + clamp01(baseProgress) * 0.15);
@@ -189,10 +189,10 @@ export interface CandidateWeightInput {
 }
 
 const TIER_MULTIPLIER: Record<FamiliarityTier, number> = {
-  1: 3.2,
-  2: 1.8,
-  3: 0.7,
-  4: 0.25,
+  1: 4.5,
+  2: 2.0,
+  3: 0.55,
+  4: 0.18,
 };
 
 /**
@@ -202,12 +202,12 @@ export function computeCandidateSelectionWeight(input: CandidateWeightInput): nu
   const tier = input.tier ?? 2;
   const tierMult = TIER_MULTIPLIER[tier] ?? 1.0;
   const idx = Math.max(1, Math.floor(input.searchIndex ?? 1));
-  const rankMult = 1 / (1 + Math.max(0, idx - 1) * 0.06);
+  const rankMult = 1 / (1 + Math.max(0, idx - 1) * 0.09);
   const pv = input.pageviews7d ?? 0;
   const pvMult =
     pv > 0
-      ? 0.75 + 1.35 * clamp01((Math.log10(Math.max(10, pv)) - 1.5) / 2.8)
-      : 1.0;
+      ? 0.45 + 2.6 * Math.pow(clamp01((Math.log10(Math.max(10, pv)) - 1.8) / 2.5), 1.35)
+      : 0.85;
   const recencyMult = getRecencyMultiplier(input.category, input.year);
   return Math.max(0.01, tierMult * rankMult * pvMult * recencyMult);
 }

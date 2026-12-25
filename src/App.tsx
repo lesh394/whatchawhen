@@ -97,6 +97,27 @@ export function App() {
   const [results, setResults] = useState<RoundResult[]>([]);
   const [latestResult, setLatestResult] = useState<RoundResult | null>(null);
   const [isLoadingLiveItem, setIsLoadingLiveItem] = useState<boolean>(false);
+  const [loadingProgress, setLoadingProgress] = useState<number>(0);
+  const [loadingStatusText, setLoadingStatusText] = useState<string>(
+    'Grabbing a popular pick from Wikipedia archives.'
+  );
+
+  // Smoothly animate the loading bar while network/WASM work runs
+  useEffect(() => {
+    if (!isLoadingLiveItem) {
+      setLoadingProgress(0);
+      return;
+    }
+    setLoadingProgress(prev => (prev > 12 ? prev : 12));
+    const interval = setInterval(() => {
+      setLoadingProgress(prev => {
+        if (prev >= 92) return prev;
+        const step = Math.max(0.8, (92 - prev) * 0.08);
+        return Math.min(92, prev + step);
+      });
+    }, 120);
+    return () => clearInterval(interval);
+  }, [isLoadingLiveItem]);
 
   // Perfect Bullseye Streak Counter
   const [streakMultiplier, setStreakMultiplier] = useState<number>(0);
@@ -363,6 +384,8 @@ export function App() {
       clearChallengeFromUrl();
     }
 
+    setLoadingStatusText('Grabbing a popular pick from Wikipedia archives.');
+    setLoadingProgress(10);
     setIsLoadingLiveItem(true);
     try {
       let firstItem: CulturalItem;
@@ -383,6 +406,8 @@ export function App() {
           ((targetChallenge.manifest && targetChallenge.manifest.length > 0) ||
             (targetChallenge.distractors && targetChallenge.distractors.length > 0))
         ) {
+          setLoadingStatusText('Syncing room rounds from Wikipedia...');
+          setLoadingProgress(prev => Math.max(prev, 28));
           const hydrated = await hydrateMultiplayerChallenge(targetChallenge);
           resolvedChallenge = hydrated.challenge;
           if (hydrated.items.length > 0) {
@@ -396,6 +421,8 @@ export function App() {
           setDraftChallenge(resolvedChallenge);
         }
 
+        setLoadingStatusText('Preparing round cover...');
+        setLoadingProgress(prev => Math.max(prev, 52));
         firstItem = await getSeededChallengeRoundItem(
           resolvedChallenge,
           0,
@@ -413,10 +440,17 @@ export function App() {
           roundIndex: 0,
           totalRounds: gameMode === 'classic' ? 5 : undefined,
           runSeenSlugs: runSeenItemIdsRef.current,
+          onProgress: (stage, pct) => {
+            setLoadingStatusText(stage);
+            setLoadingProgress(prev => Math.max(prev, pct));
+          },
         });
       }
       trackPlayedItem(firstItem);
+      setLoadingStatusText('Checking cover text blur...');
+      setLoadingProgress(prev => Math.max(prev, 82));
       await scanCoverForItem(firstItem, 'high');
+      setLoadingProgress(100);
 
       setRoundItems([firstItem]);
       setRoundIndex(0);
@@ -657,6 +691,17 @@ export function App() {
 
           const isPrefetchStillValid = (item: CulturalItem | null): item is CulturalItem => {
             if (!item) return false;
+            if (item.category !== 'art' && item.image) {
+              const cachedMask = getCachedCoverTextMask(item.image, {
+                title: item.title,
+                creator: item.creator,
+                ...(item.altTitles ? { altTitles: item.altTitles } : {}),
+                ...(item.altCreators ? { altCreators: item.altCreators } : {}),
+              });
+              if (cachedMask && !cachedMask.isCoverSafeToUse) {
+                return false;
+              }
+            }
             if (activeChallenge) return true;
             const slug = (item.wikiSlug || '').trim();
             if (
@@ -728,11 +773,18 @@ export function App() {
                 roundIndex: nextIndex,
                 totalRounds: gameMode === 'classic' ? 5 : undefined,
                 runSeenSlugs: runSeenItemIdsRef.current,
+                onProgress: (stage, pct) => {
+                  setLoadingStatusText(stage);
+                  setLoadingProgress(prev => Math.max(prev, pct));
+                },
               });
               trackPlayedItem(nextItem);
               if (!hasCachedMask(nextItem)) {
+                setLoadingStatusText('Checking cover text blur...');
+                setLoadingProgress(prev => Math.max(prev, 82));
                 await scanCoverForItem(nextItem, 'high');
               }
+              setLoadingProgress(100);
               setRoundItems(prev => [...prev, nextItem]);
             }
           }
@@ -862,10 +914,16 @@ export function App() {
                   PULLING NEXT COVER...
                 </h3>
                 <p className="font-pixel-ui text-[11px] text-[#eed0ae] mb-3">
-                  Grabbing a fresh random pick from Wikipedia archives.
+                  {loadingStatusText}
                 </p>
-                <div className="w-full bg-[#1b0d06] rounded-full h-2 border border-[#804a23] overflow-hidden">
-                  <div className="bg-[#4ade80] h-full w-2/3 animate-pulse"></div>
+                <div className="w-full bg-[#1b0d06] rounded-full h-3 border-2 border-[#804a23] overflow-hidden shadow-inner">
+                  <div
+                    className="pixel-progress-fill h-full rounded-full transition-[width] duration-200 ease-out"
+                    style={{ width: `${Math.max(8, Math.min(100, Math.round(loadingProgress)))}%` }}
+                  />
+                </div>
+                <div className="mt-1.5 font-pixel-ui text-[10px] text-[#fcd34d]/90 tabular-nums">
+                  {Math.min(100, Math.round(loadingProgress))}%
                 </div>
               </div>
             </div>
